@@ -1,4 +1,4 @@
-// One continuous rabbit. The body is a single skin, meshed once from smoothly blended
+// The cast. Each is one continuous body. The body is a single skin, meshed once from smoothly blended
 // volumes, then bent by bones. Nothing is keyframed: feet and paws are placed on the real
 // collision surface every frame and the joints are solved to reach them.
 import * as THREE from "three";
@@ -17,6 +17,18 @@ for (const [s, k] of [["L", 1], ["R", -1]]) {
   REST["hip" + s] = V(0.068 * k, 0.48, 0); REST["knee" + s] = V(0.082 * k, 0.28, 0.035); REST["ankle" + s] = V(0.084 * k, 0.075, -0.035); REST["toe" + s] = V(0.09 * k, 0.03, 0.115);
   REST["earA" + s] = V(0.048 * k, 1.1, -0.01); REST["earB" + s] = V(0.085 * k, 1.29, -0.035); REST["earC" + s] = V(0.1 * k, 1.47, -0.03);
 }
+// Everyone shares the skeleton and moves the same way; only shape and colouring differ.
+// ears: [kind, length, base radius, tip radius]; tail: joints after the base with radii.
+export const SPECIES = [
+  { name: "Rabbit", furs: ["#b98a5e", "#8d8f96", "#e4d6bd", "#6d5140"], tail: [[0, 0.515, -0.105, 0.045], [0, 0.54, -0.14, 0.05]] },
+  { name: "Fox", furs: ["#d2702f", "#c25a2a", "#d99a55", "#8d8a90"], ears: "point", ear: 0.17, snout: 0.07, mitts: "#3a2a26", tail: [[0, 0.51, -0.1, 0.034], [0, 0.55, -0.23, 0.066], [0, 0.66, -0.35, 0.06], [0, 0.78, -0.41, 0.014]], paint: (x, y, z, m) => (z < -0.33 && y > 0.63 ? "white" : m === "fur" && y < 1.035 && z > 0.035 && y > 0.98 ? "white" : m) },
+  { name: "Cat", furs: ["#6f6a70", "#d8a25c", "#efe6d6", "#3a363c"], ears: "point", ear: 0.12, snout: -0.02, tail: [[0, 0.51, -0.09, 0.024], [0, 0.46, -0.24, 0.024], [0, 0.6, -0.37, 0.025], [0, 0.78, -0.38, 0.022]], paint: (x, y, z, m) => (m === "fur" && (y > 1.06 || z < -0.12) && Math.sin(y * 150 + z * 60) > 0.55 && Math.abs(x) < 0.09 ? "dusk" : m) },
+  { name: "Bear", furs: ["#7a5236", "#4b3a34", "#c9a276", "#e8e2d8"], ears: "round", ear: 0.05, girth: 1.24, snout: 0.02, wide: 1.25, limbs: 1.16, tail: [[0, 0.515, -0.115, 0.034], [0, 0.53, -0.135, 0.034]] },
+  { name: "Mouse", furs: ["#a39a94", "#c9a98a", "#6e6660", "#ece6de"], ears: "round", ear: 0.085, girth: 0.93, snout: 0.035, thin: 0.72, tail: [[0, 0.5, -0.09, 0.014], [0, 0.4, -0.22, 0.012], [0, 0.44, -0.36, 0.01], [0, 0.6, -0.42, 0.007]], tailTone: "inner" },
+  { name: "Frog", furs: ["#6fa644", "#4f9a7c", "#a8b33c", "#c77f3a"], ears: "none", girth: 1.06, wide: 1.75, snout: -0.02, eyes: [0.066, 0.128, 0.035], bald: true, tail: [] },
+  { name: "Badger", furs: ["#6d6a6c", "#5a5148", "#8a8680", "#4a4a52"], ears: "round", ear: 0.034, girth: 1.14, snout: 0.055, limbs: 1.08, tail: [[0, 0.51, -0.1, 0.034], [0, 0.52, -0.18, 0.022]], paint: (x, y, z, m) => ((m === "fur" || m === "pale") && y > 0.985 && z > -0.06 ? (Math.abs(x) > 0.026 && Math.abs(x) < 0.066 && y > 1.02 ? "ink" : "white") : m) },
+  { name: "Raccoon", furs: ["#8c8780", "#a2917c", "#6c6a72", "#b7aa98"], ears: "point", ear: 0.085, snout: 0.04, mitts: "#2f2b2e", tail: [[0, 0.51, -0.1, 0.034], [0, 0.55, -0.22, 0.054], [0, 0.64, -0.34, 0.052], [0, 0.74, -0.41, 0.018]], paint: (x, y, z, m) => (z < -0.13 && y < 0.95 ? (Math.sin((y - z) * 62) > 0.1 ? "ink" : m) : (m === "fur" || m === "pale") && y > 1.035 && y < 1.088 && z > 0.02 && Math.abs(x) > 0.022 ? "ink" : (m === "fur" && y > 1.088 && y < 1.108 && z > 0.03) ? "white" : m) },
+];
 const BONES = [["hips", "hips", "spine"], ["belly", "spine", "chest"], ["chest", "chest", "neck"], ["head", "head", "crown"], ["tail", "tail", "tailTip"]];
 for (const s of ["L", "R"]) BONES.push(["arm" + s, "shoulder" + s, "elbow" + s], ["fore" + s, "elbow" + s, "wrist" + s], ["hand" + s, "wrist" + s, "paw" + s], ["thigh" + s, "hip" + s, "knee" + s], ["shin" + s, "knee" + s, "ankle" + s], ["foot" + s, "ankle" + s, "toe" + s], ["ear" + s, "earA" + s, "earB" + s], ["tip" + s, "earB" + s, "earC" + s]);
 const INDEX = Object.fromEntries(BONES.map(([n], i) => [n, i]));
@@ -24,36 +36,42 @@ const FORE = REST.elbowL.distanceTo(REST.wristL), ARM = REST.shoulderL.distanceT
   THIGH = REST.hipL.distanceTo(REST.kneeL), SHIN = REST.kneeL.distanceTo(REST.ankleL);
 
 // ---- Volumes: [bone, a, b, radius a, radius b, blend, material] ----------------------
-function volumes() {
+function volumes(sp) {
+  const g = sp.girth || 1, wide = sp.wide || 1, sn = sp.snout ?? 0, l = sp.limbs || 1, t = sp.thin || 1;
   const r = REST, v = [
-    ["hips", V(0, 0.49, -0.012), V(0, 0.6, 0), 0.098, 0.08, 0.05, "pants"],
-    ["belly", V(0, 0.62, 0.004), V(0, 0.76, 0.006), 0.083, 0.098, 0.05, "vest"],
-    ["chest", V(0.035, 0.81, 0.002), V(-0.035, 0.81, 0.002), 0.09, 0.09, 0.05, "vest"],
-    ["chest", V(0, 0.86, 0), V(0, 0.95, 0.002), 0.074, 0.056, 0.022, "scarf"],
-    ["hips", V(0.012, 0.588, 0.002), V(-0.012, 0.588, 0.002), 0.094, 0.094, 0.012, "belt"],
-    ["hips", V(-0.098, 0.565, -0.035), V(-0.105, 0.52, -0.03), 0.034, 0.038, 0.01, "bag"],
+    ["hips", V(0, 0.49, -0.012), V(0, 0.6, 0), 0.098 * g, 0.08 * g, 0.05, "pants"],
+    ["belly", V(0, 0.62, 0.004), V(0, 0.76, 0.006), 0.083 * g * g, 0.098 * g, 0.05, "vest"],
+    ["chest", V(0.035, 0.81, 0.002), V(-0.035, 0.81, 0.002), 0.09 * g, 0.09 * g, 0.05, "vest"],
+    ["chest", V(0, 0.86, 0), V(0, 0.95, 0.002), 0.074 * Math.sqrt(g), 0.056, 0.022, "scarf"],
+    ["hips", V(0.012, 0.588, 0.002), V(-0.012, 0.588, 0.002), 0.094 * g, 0.094 * g, 0.012, "belt"],
+    ["hips", V(-0.098 * g, 0.565, -0.035), V(-0.105 * g, 0.52, -0.03), 0.034, 0.038, 0.01, "bag"],
     ["head", V(0, 1.03, 0.005), V(0, 1.075, -0.012), 0.093, 0.088, 0.035, "fur"],
-    ["head", V(0.03, 1.0, 0.06), V(-0.03, 1.0, 0.06), 0.052, 0.052, 0.04, "pale"],
-    ["head", V(0, 1.012, 0.1), V(0, 1.006, 0.118), 0.036, 0.028, 0.03, "pale"],
-    ["tail", V(0, 0.515, -0.105), V(0, 0.54, -0.14), 0.045, 0.05, 0.02, "pale"],
+    ["head", V(0.03 * wide, 1.0, 0.06), V(-0.03 * wide, 1.0, 0.06), 0.052 * t, 0.052 * t, 0.04, "pale"],
+    ["head", V(0, 1.012, 0.09), V(0, 1.004 - Math.max(0, sn) * 0.08, 0.118 + sn), 0.04 * (sn > 0.03 ? 1.08 : 1) * t, 0.028 - Math.max(0, sn) * 0.07, 0.03, "pale"],
   ];
-  for (const s of ["L", "R"]) v.push(
-    ["arm" + s, r["shoulder" + s], r["elbow" + s], 0.045, 0.034, 0.045, "shirt"],
-    ["fore" + s, r["elbow" + s], r["wrist" + s], 0.033, 0.027, 0.02, "fur"],
-    ["hand" + s, r["wrist" + s], r["paw" + s], 0.032, 0.036, 0.02, "pale"],
-    ["thigh" + s, r["hip" + s], r["knee" + s], 0.074, 0.049, 0.035, "pants"],
-    ["shin" + s, r["knee" + s], r["ankle" + s], 0.045, 0.03, 0.025, "fur"],
-    ["foot" + s, r["ankle" + s], r["toe" + s], 0.036, 0.034, 0.025, "pale"],
-    ["ear" + s, r["earA" + s], r["earB" + s], 0.027, 0.05, 0.022, "ear"],
-    ["tip" + s, r["earB" + s], r["earC" + s], 0.05, 0.016, 0.02, "ear"],
-  );
+  if (sp.eyes) for (const k of [1, -1]) v.push(["head", V(sp.eyes[0] * k, 1.0 + sp.eyes[1] - 0.012, sp.eyes[2] - 0.022), V(sp.eyes[0] * k, 1.0 + sp.eyes[1] - 0.01, sp.eyes[2] - 0.02), 0.033, 0.033, 0.02, "fur"]);
+  for (let i = 0; i + 1 < sp.tail.length; i++) { const [a, b] = [sp.tail[i], sp.tail[i + 1]]; v.push(["tail", V(a[0], a[1], a[2]), V(b[0], b[1], b[2]), a[3], b[3], 0.02, sp.tailTone || (sp.name === "Rabbit" ? "pale" : "fur")]); }
+  for (const s of ["L", "R"]) {
+    const k = s === "L" ? 1 : -1, base = r["earA" + s];
+    v.push(
+      ["arm" + s, r["shoulder" + s], r["elbow" + s], 0.045 * l, 0.034 * l, 0.045, "shirt"],
+      ["fore" + s, r["elbow" + s], r["wrist" + s], 0.033 * l, 0.027 * l, 0.02, "fur"],
+      ["hand" + s, r["wrist" + s], r["paw" + s], 0.032 * l, 0.036 * l, 0.02, "pale"],
+      ["thigh" + s, r["hip" + s], r["knee" + s], 0.074 * l, 0.049 * l, 0.035, "pants"],
+      ["shin" + s, r["knee" + s], r["ankle" + s], 0.045 * l, 0.03 * l, 0.025, "fur"],
+      ["foot" + s, r["ankle" + s], r["toe" + s], 0.036 * l, 0.034 * (sp.bald ? 1.35 : l), 0.025, "pale"],
+    );
+    if (!sp.ears) v.push(["ear" + s, base, r["earB" + s], 0.027, 0.05, 0.022, "ear"], ["tip" + s, r["earB" + s], r["earC" + s], 0.05, 0.016, 0.02, "ear"]);
+    else if (sp.ears === "point") v.push(["ear" + s, V(0.05 * k, 1.115, -0.012), V((0.062 + sp.ear * 0.18) * k, 1.115 + sp.ear * 0.8, -0.016), 0.046, 0.011, 0.018, "ear"]);
+    else if (sp.ears === "round") v.push(["ear" + s, V((0.06 + sp.ear * 0.42) * k, 1.115 + sp.ear * 0.5, -0.014), V((0.062 + sp.ear * 0.5) * k, 1.12 + sp.ear * 0.55, -0.014), sp.ear * 0.92, sp.ear * 0.92, 0.014, "ear"]);
+  }
   return v;
 }
 
-let shared = null;
-function skin() {
-  if (shared) return shared;
-  const vols = volumes().map(([bone, a, b, ra, rb, k, mat]) => ({ i: INDEX[bone], a, d: b.clone().sub(a), l2: b.distanceToSquared(a), ra, rb, k, mat, flat: mat === "ear" ? 0.5 : 1 }));
+const skins = [];
+function skin(kind) {
+  if (skins[kind]) return skins[kind];
+  const sp = SPECIES[kind], vols = volumes(sp).map(([bone, a, b, ra, rb, k, mat]) => ({ i: INDEX[bone], a, d: b.clone().sub(a), l2: b.distanceToSquared(a), ra, rb, k, mat, flat: mat === "ear" ? 0.5 : 1 }));
   const dist = (v, x, y, z) => {
     let px = x - v.a.x, py = y - v.a.y, pz = z - v.a.z;
     const t = clamp((px * v.d.x + py * v.d.y + pz * v.d.z) / v.l2, 0, 1);
@@ -69,7 +87,7 @@ function skin() {
     return d;
   };
   // Surface nets over a 1.3 cm grid.
-  const S = 0.013, X0 = -0.39, Y0 = -0.03, Z0 = -0.23, NX = 61, NY = 120, NZ = 33, at = (i, j, k) => i + NX * (j + NY * k);
+  const S = 0.013, X0 = -0.39, Y0 = -0.03, Z0 = -0.48, NX = 61, NY = sp.ears ? 104 : 120, NZ = 56, at = (i, j, k) => i + NX * (j + NY * k);
   const f = new Float32Array(NX * NY * NZ), id = new Int32Array(NX * NY * NZ).fill(-1), pos = [], idx = [];
   for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) f[at(i, j, k)] = field(X0 + i * S, Y0 + j * S, Z0 + k * S);
   for (let k = 0; k < NZ - 1; k++) for (let j = 0; j < NY - 1; j++) for (let i = 0; i < NX - 1; i++) {
@@ -109,19 +127,19 @@ function skin() {
     }
     const top = [...best].sort((a, b) => a[1] - b[1]).slice(0, 4), w = top.map(([, d]) => Math.exp(-(d - top[0][1]) / 0.017)), sum = w.reduce((a, b) => a + b);
     top.forEach(([i], q) => (si.push(i), sw.push(w[q] / sum)));
-    if (mat === "ear") mat = g.z > 0.86 && y > 1.16 && y < 1.43 ? "inner" : "fur";
-    if (mat === "pale" && z > 0.137 && y > 1.005) mat = "nose";
+    if (mat === "ear") mat = g.z > 0.8 && y > (sp.ears ? 1.13 : 1.16) && y < 1.43 ? "inner" : "fur";
+    if (mat === "pale" && z > 0.137 + (sp.snout || 0) * 0.93 && y > 1.0 - Math.max(0, sp.snout || 0) * 0.05 && !sp.bald) mat = "nose";
     // Clothing details painted onto the one skin: headband, wraps, a stitched front.
-    if (mat === "fur" && Math.abs(y - 1.092 + z * 0.12) < 0.017 && Math.abs(x) < 0.1 && near < 0.02 && best.get(INDEX.head) < 0.004) mat = "scarf";
+    if (!sp.paint && !sp.eyes && mat === "fur" && Math.abs(y - 1.092 + z * 0.12) < 0.017 && Math.abs(x) < 0.1 && near < 0.02 && best.get(INDEX.head) < 0.004) mat = "scarf";
     for (const q of ["L", "R"]) {
       if (mat === "fur" && best.get(INDEX["fore" + q]) < 0.004) mat = Math.sin((x * x + y) * 260) > -0.55 ? "wrap" : "belt";
       if (mat === "fur" && best.get(INDEX["shin" + q]) < 0.004 && y < 0.2) mat = Math.sin(y * 230) > -0.6 ? "wrap" : "belt";
     }
     if (mat === "vest" && z > 0.03 && Math.abs(x) < 0.011) mat = "belt";
     if (mat === "vest" && y < 0.665) mat = "trim";
-    part.push(mat);
+    part.push(sp.paint ? sp.paint(x, y, z, mat) : mat);
   }
-  return (shared = { pos, idx, normal, si, sw, part });
+  return (skins[kind] = { pos, idx, normal, si, sw, part });
 }
 
 const COATS = [
@@ -156,11 +174,14 @@ const softly = (m) => {
 const KEYS = ["hx", "hy", "hz", "pitch", "bend", "roll", "twist", "nod", "look", "flx", "fly", "flz", "frx", "fry", "frz", "hlx", "hly", "hlz", "hrx", "hry", "hrz", "fpl", "fpr", "ear"];
 
 export class Rabbit {
-  constructor(color = 0) {
-    const s = skin(), c = coat(color), g = new THREE.BufferGeometry(), col = [];
-    const tone = { fur: c.fur, pale: new THREE.Color(c.fur).lerp(new THREE.Color("#fff6e6"), 0.62), scarf: c.scarf, vest: c.vest, shirt: "#e8dcc2", pants: new THREE.Color(c.vest).multiplyScalar(0.55), inner: "#e0a093", nose: "#a8564e", belt: "#5a3a24", bag: "#8a5c35", wrap: "#d9c49c", trim: new THREE.Color(c.vest).lerp(new THREE.Color("#e8c46a"), 0.45) };
+  constructor(color = 0, kind = 0) {
+    kind = SPECIES[kind] ? kind : 0;
+    const sp = SPECIES[kind], s = skin(kind), c = { ...coat(color), fur: sp.furs[color % sp.furs.length] }, g = new THREE.BufferGeometry(), col = [];
+    this.kind = kind; this.color = color;
+    const tone = { fur: c.fur, ink: "#2a2528", white: "#f3ece0", dusk: new THREE.Color(c.fur).multiplyScalar(0.55), pale: sp.mitts && false ? sp.mitts : new THREE.Color(c.fur).lerp(new THREE.Color(sp.bald ? "#f0f0b8" : "#fff6e6"), 0.62), mitt: sp.mitts || "#fff", scarf: c.scarf, vest: c.vest, shirt: "#e8dcc2", pants: new THREE.Color(c.vest).multiplyScalar(0.55), inner: "#e0a093", nose: "#a8564e", belt: "#5a3a24", bag: "#8a5c35", wrap: "#d9c49c", trim: new THREE.Color(c.vest).lerp(new THREE.Color("#e8c46a"), 0.45) };
     const cache = Object.fromEntries(Object.entries(tone).map(([k, v]) => [k, new THREE.Color(v)]));
     s.part.forEach((p, i) => {
+      if (sp.mitts && p === "pale" && s.pos[i * 3 + 1] < 0.95) p = "mitt";
       // Uneven dye and clumped fur, darker underneath
       const x = s.pos[i * 3], y = s.pos[i * 3 + 1], z = s.pos[i * 3 + 2], k = 0.9 + 0.07 * Math.sin(x * 90 + y * 61) * Math.sin(y * 83 + z * 70) + 0.13 * s.normal[i * 3 + 1];
       col.push(cache[p].r * k, cache[p].g * k, cache[p].b * k);
@@ -185,7 +206,8 @@ export class Rabbit {
     head.add(this.face);
     for (const k of [1, -1]) {
       const eye = new THREE.Group();
-      eye.position.set(0.062 * k, 0.062, 0.057);
+      eye.position.set(...(sp.eyes ? [sp.eyes[0] * k * 1.12, sp.eyes[1], sp.eyes[2] + 0.004] : [0.062 * k, 0.062, 0.057]));
+      if (sp.eyes) eye.scale.multiplyScalar(1.12);
       const ball = new THREE.Mesh(new THREE.SphereGeometry(0.024, 14, 10), dark), glint = new THREE.Mesh(new THREE.SphereGeometry(0.0055, 6, 5), white), brow = new THREE.Mesh(new THREE.SphereGeometry(0.0265, 12, 6, 0, 7, 0, 1.15), lid);
       ball.scale.set(0.75, 1.15, 0.75);
       glint.position.set(0.006 * k + 0.003, 0.01, 0.013);
@@ -391,14 +413,26 @@ export class Rabbit {
       p.hy = 0.17; p.hz = -0.06; p.pitch = -0.62; p.bend = 0.3; p.nod = 0.4; p.ear = 0.9; p.roll = clamp(-this.yawRate * 0.05, -0.25, 0.25);
       p.flx = 0.09; p.fly = 0.08; p.flz = 0.32; p.fpl = -0.55; p.frx = -0.07; p.fry = 0.07; p.frz = 0.16; p.fpr = -0.1;
       p.hlx = 0.24; p.hly = 0.07; p.hlz = -0.27; p.hrx = -0.27; p.hry = 0.5; p.hrz = 0.02;
-    } else if (s.mode === "glide" || s.mode === "zip") {
-      const zip = s.mode === "zip", w = Math.sin(this.t * 3.1) * 0.03, lift = zip ? 0.36 : 0;
-      p.hy = 0.5 + lift; p.pitch = clamp(speed * 0.014, 0, 0.2); p.nod = -0.1; p.ear = 0.8; p.roll = clamp(-this.yawRate * 0.12, -0.35, 0.35);
-      for (const i of [0, 1]) {
-        const sg = i ? -1 : 1, [a, b, c] = arms(i), [x, y, z, r] = legs(i);
-        p[a] = sg * (zip ? 0.05 : 0.17); p[b] = 1.2 + lift; p[c] = 0.05 + (zip ? sg * 0.05 : 0);
-        p[x] = sg * 0.07; p[y] = 0.14 + lift + sg * w; p[z] = -0.15 - speed * 0.006 + sg * w * 2; p[r] = 0.95;
+    } else if (s.mode === "zip") {
+      // Hand over hand. On a hanging rope the body stays close and the feet pinch it.
+      const v3 = Math.hypot(speed, this.vel.y), old = this.phase;
+      if (v3 > 0.4) this.steep = Math.abs(this.vel.y) > speed * 1.4;
+      const quick = sat((v3 - 5) / 3), stride = 0.95;
+      this.phase = (this.phase + (Math.min(v3, 5) * (1 - quick) * dt) / stride) % 1;
+      if ((old < 0.5) !== (this.phase < 0.5) && v3 > 0.3) this.steps++;
+      const upward = this.vel.y >= -0.2 ? 1 : -1, sway = Math.sin(this.t * 2.6) * 0.03;
+      if (this.steep) {
+        p.hy = 0.6; p.hz = -0.17; p.pitch = 0.12; p.nod = -0.35; p.ear = 0.3;
+        for (const i of [0, 1]) { const u = (this.phase + i * 0.5) % 1, [a, b, c] = arms(i), [x, y, z, r] = legs(i), w = u < 0.62 ? mix(1, 0, u / 0.62) : ease((u - 0.62) / 0.38), lift = u < 0.62 ? 0 : Math.sin(((u - 0.62) / 0.38) * Math.PI); p[a] = (i ? -1 : 1) * (0.012 + lift * 0.07); p[b] = 1.0 + (upward > 0 ? w : 1 - w) * 0.34; p[c] = 0.02 - lift * 0.05; p[x] = (i ? -1 : 1) * (0.05 + lift * 0.05); p[y] = 0.16 + (upward > 0 ? 1 - w : w) * 0.16; p[z] = 0.0; p[r] = 0.5; }
+      } else {
+        const lift = 0.36; p.hy = 0.5 + lift - 0.03 * Math.cos(this.phase * 12.57); p.pitch = clamp(v3 * 0.016, 0, 0.26); p.nod = -0.1; p.ear = 0.6; p.roll = Math.sin(this.phase * 6.283) * 0.12 * (1 - quick);
+        for (const i of [0, 1]) { const u = (this.phase + i * 0.5) % 1, [a, b, c] = arms(i), [x, y, z, r] = legs(i), w = u < 0.6 ? mix(1, 0, u / 0.6) : ease((u - 0.6) / 0.4), hop = u < 0.6 ? 0 : Math.sin(((u - 0.6) / 0.4) * Math.PI) * 0.06; p[a] = (i ? -1 : 1) * 0.035; p[b] = 1.2 + lift - hop * (1 - quick); p[c] = mix(-0.17 + w * 0.36, (i ? -1 : 1) * 0.05, quick); p[x] = (i ? -1 : 1) * 0.07; p[y] = 0.14 + lift + (i ? -1 : 1) * sway; p[z] = -0.12 - speed * 0.012 + Math.sin(this.phase * 6.283 + i * 3.14) * 0.09 * (1 - quick); p[r] = 0.95; }
       }
+      elbowPole = [V(0.8, 0.1, -0.5), V(-0.8, 0.1, -0.5)];
+    } else if (s.mode === "glide") {
+      const w = Math.sin(this.t * 3.1) * 0.03;
+      p.hy = 0.5; p.pitch = clamp(speed * 0.014, 0, 0.2); p.nod = -0.1; p.ear = 0.8; p.roll = clamp(-this.yawRate * 0.12, -0.35, 0.35);
+      for (const i of [0, 1]) { const sg = i ? -1 : 1, [a, b, c] = arms(i), [x, y, z, r] = legs(i); p[a] = sg * 0.17; p[b] = 1.2; p[c] = 0.05; p[x] = sg * 0.07; p[y] = 0.14 + sg * w; p[z] = -0.15 - speed * 0.006 + sg * w * 2; p[r] = 0.95; }
       elbowPole = [V(0.8, 0.1, -0.5), V(-0.8, 0.1, -0.5)];
     } else if (s.mode === "swim") {
       const q = (this.phase = (this.phase + dt * (0.55 + speed * 0.22)) % 1) * Math.PI * 2, go = sat(speed / 1.5);
@@ -415,6 +449,13 @@ export class Rabbit {
       for (const i of [0, 1]) { const [a, b, c] = arms(i); p[a] = (i ? -1 : 1) * 0.21; p[b] = 1.24 + bob; p[c] = 0.06; }
       p.ear = 1.15;
       elbowPole = [V(0.9, -0.1, -0.4), V(-0.9, -0.1, -0.4)];
+    }
+    // Tag: the near arm stretches out towards whoever is close.
+    this.grasp = (this.grasp || 0) + ((s.reach ? 1 : 0) - (this.grasp || 0)) * (1 - Math.exp(-11 * dt));
+    if (s.reach) this.goal = local(s.reach.x, s.reach.y, s.reach.z);
+    if (this.grasp > 0.02 && this.goal && s.mode !== "climb" && s.mode !== "zip") {
+      const i = this.goal.x > 0.05 ? 0 : 1, [a, b, c] = arms(i), w = ease(sat(this.grasp));
+      p[a] = mix(p[a], this.goal.x, w); p[b] = mix(p[b], this.goal.y, w); p[c] = mix(p[c], this.goal.z, w); p.pitch += 0.16 * w; p.nod -= 0.12 * w; p.twist += (i ? 0.35 : -0.35) * w;
     }
     p.hy += this.squash;
     if (watch !== null && s.mode !== "climb") {
@@ -497,9 +538,9 @@ export class Rabbit {
     const qHead = rot(p.pitch + p.bend + p.nod, p.look, p.roll * 0.3), head = rel(qc, "neck", "head", neck);
     this.put("hips", hips, qh); this.put("belly", spine, qb); this.put("chest", chest, qc); this.put("head", head, qHead);
     this.scarf(dt, V(0, -0.005, 0).add(neck), qc);
-    this.put("tail", rel(qh, "hips", "tail", hips), qh);
+    this.put("tail", rel(qh, "hips", "tail", hips), qh.clone().multiply(rot(Math.sin(this.t * 2.2) * 0.06 - p.pitch * 0.3, Math.sin(this.t * 1.7) * 0.18 - p.twist * 1.6, 0)));
     const blink = this.t % 3.7 < 0.11 ? 0.15 : 1;
-    for (const e of this.eyes) e.scale.y = blink;
+    for (const e of this.eyes) e.scale.y = blink * e.scale.x;
     // Ears swing late: a damped spring dragged by the body's acceleration.
     // Under a low roof they fold back instead of poking through it.
     p.ear = Math.max(p.ear, 1.45 * this.duck);

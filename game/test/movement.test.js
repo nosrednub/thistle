@@ -1,157 +1,43 @@
-import test from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Collider, TAG } from "../shared/collide.js";
-import { createBody, step, DT } from "../shared/controller.js";
+import { createBody, step, DT, TUNE } from "../shared/controller.js";
+import { makeWorld, stream } from "../shared/world.js";
+const w = makeWorld("Amber"), env = { col: w.col, water: w.water, ropes: w.ropes, updrafts: w.updrafts, limit: w.limit };
+const go = (s, u, t, e = env, each) => { for (let i = 0; i < t * 60; i++) { step(s, typeof u === "function" ? u(s, i) : { x: 0, z: 0, f: 0, r: 0, ...u }, DT, e); each?.(s, i); } return s; };
+const still = {}, at = (q) => createBody({ ...q });
+// Plain ground well away from anything
+const open = () => { const r = stream("open"); for (;;) { const x = r.range(-350, 350), z = r.range(-350, 350), y = w.height(x, z); if (y > 4 && w.water(x, z) < y && w.col.slope(x, z)[1] > 0.985 && !w.col.touches(x, y + 1, z, 0.9) && [0, 1, 2, 3].every((i) => !w.col.touches(x + Math.sin(i * 1.57) * 6, w.height(x + Math.sin(i * 1.57) * 6, z + Math.cos(i * 1.57) * 6) + 1.2, z + Math.cos(i * 1.57) * 6, 0.6)) && w.ropes.every((q) => Math.hypot(q.a.x - x, q.a.z - z) > 20)) return { x, y: y + 0.1, z }; } };
 
-const box = (x0, y0, z0, x1, y1, z1) => {
-  const v = (i) => [i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0];
-  return [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
-    .flatMap(([a, b, c, d]) => [...v(a), ...v(b), ...v(c), ...v(a), ...v(c), ...v(d)]);
-};
-const world = (...boxes) => {
-  const all = [[-50, -1, -50, 50, 0, 50], ...boxes], t = [], tags = [];
-  for (const b of all) {
-    const g = box(...b);
-    t.push(...g);
-    for (let i = 0; i < g.length / 9; i++) tags.push(b[6] || 0);
+test("standing still stays put", () => { const p = open(), s = go(at(p), still, 2); assert.equal(s.mode, "ground"); assert.ok(Math.hypot(s.x - p.x, s.z - p.z) < 0.3); });
+test("runs, then sprints by itself", () => { const s = at(open()); go(s, { z: 1, f: 1 }, 0.6); assert.ok(Math.hypot(s.vx, s.vz) > 5); go(s, { z: 1, f: 1 }, 1.2); assert.ok(Math.hypot(s.vx, s.vz) > TUNE.run + 0.5 || s.mode !== "ground"); });
+test("a held jump clears more than a metre and a half", () => { const s = go(at(open()), still, 0.5), y = s.y; let top = y; go(s, (_, i) => ({ x: 0, z: 0, f: 0, r: 0, jump: true, jumpPressed: i === 0 }), 0.6, env, (q) => (top = Math.max(top, q.y))); assert.ok(top - y > 1.5, `${top - y}`); });
+test("climbs straight up the great cliffs and trees", () => {
+  let ok = 0, n = 0;
+  for (const k of ["elder", "tower", "spires", "cottage", "arch"]) for (const t of w.things.filter((q) => q.k.kind === k).slice(0, 2)) {
+    n++; let best = 0;
+    for (const a of [0.4, 1.6, 2.9, 4.4]) { const R = 14, x = t.x + Math.sin(a) * R, z = t.z + Math.cos(a) * R, h = w.col.ray(x, t.y + 1.2, z, -Math.sin(a), 0, -Math.cos(a), R); if (!h) continue; const s = at({ x: h.x + h.nx * 0.6, y: w.height(h.x, h.z) + 0.1, z: h.z + h.nz * 0.6 }), y = s.y; go(s, { x: -h.nx, z: -h.nz, f: 1 }, 8, env, (q) => (best = Math.max(best, q.y - y))); }
+    if (best > 2.4) ok++;
   }
-  return { col: new Collider(new Float32Array(t), Uint8Array.from(tags)) };
-};
-const none = { x: 0, z: 0, f: 0, r: 0 };
-const fwd = { x: 0, z: 1, f: 1, r: 0 };
-const spawn = (env, z = 0, x = 0) => {
-  const s = createBody({ x, y: 0.3, z });
-  run(s, env, none, 0.4);
-  return s;
-};
-function run(s, env, u, sec, each) {
-  for (let i = 0; i < Math.round(sec / DT); i++) {
-    step(s, { ...u, ...(i === 0 ? u.first : null) }, DT, env);
-    each?.(s, i);
+  assert.ok(ok >= n - 1, `${ok} of ${n}`);
+});
+test("overhanging eaves do not stop a climb: nearly every side of a cottage leads to its roof", () => {
+  let ok = 0, n = 0;
+  for (const t of w.things.filter((q) => q.k.kind === "cottage").slice(0, 6)) for (let a = 0; a < 6.28; a += 0.5) {
+    const h = w.col.ray(t.x + Math.sin(a) * 14, t.y + 1.5, t.z + Math.cos(a) * 14, -Math.sin(a), 0, -Math.cos(a), 14); if (!h || Math.abs(h.ny) > 0.3) continue;
+    const x = h.x + h.nx * 1.2, z = h.z + h.nz * 1.2, y = w.height(x, z); if (w.col.touches(x, y + 1, z, 0.4)) continue;
+    let top = y; go(at({ x, y: y + 0.1, z }), { x: -h.nx, z: -h.nz, f: 1 }, 10, env, (s) => (top = Math.max(top, s.y))); n++; if (top - y > 3) ok++;
   }
-}
-const press = { jumpPressed: true };
-
-test("starts, stops and turns fast", () => {
-  const env = world(), s = spawn(env);
-  run(s, env, fwd, 0.2);
-  assert.ok(s.vz > 5.3, `reaches run speed in 0.2 s (${s.vz})`);
-  const z = s.z;
-  run(s, env, none, 0.3);
-  assert.ok(Math.abs(s.vz) < 0.01 && s.z - z < 0.45, `stops within 0.45 m (${s.z - z})`);
+  assert.ok(n > 20 && ok >= n * 0.85, `${ok} of ${n}`);
 });
-test("tap hops, hold jumps higher", () => {
-  const env = world();
-  const peak = (hold) => {
-    const s = spawn(env);
-    let top = 0;
-    run(s, env, { ...none, jump: true, first: press }, hold, () => (top = Math.max(top, s.y)));
-    run(s, env, none, 1, () => (top = Math.max(top, s.y)));
-    assert.equal(s.mode, "ground");
-    return top;
-  };
-  const tap = peak(0.05), full = peak(0.6);
-  assert.ok(tap < 0.85 && full > 1.55 && full < 2, `tap ${tap} full ${full}`);
-});
-test("coyote time and buffered jumps forgive timing", () => {
-  const env = world([-2, 0, -5, 2, 3, 2]), s = createBody({ x: 0, y: 3.2, z: 0 });
-  run(s, env, none, 0.4);
-  while (s.mode !== "air") step(s, fwd, DT, env);
-  run(s, env, fwd, 0.05);
-  step(s, { ...fwd, jump: true, jumpPressed: true }, DT, env);
-  assert.ok(s.vy > 7, "late jump still works");
-  while (s.vy > -4 || s.y > 0.35) step(s, none, DT, env);
-  step(s, { ...none, jump: true, jumpPressed: true }, DT, env);
-  let rose = false;
-  run(s, env, { ...none, jump: true }, 0.3, () => (rose ||= s.vy > 5));
-  assert.ok(rose, "early jump fires on landing");
-});
-test("walks up stairs and over kerbs without jumping", () => {
-  const env = world(...Array.from({ length: 8 }, (_, i) => [-2, 0, 3 + i * 0.5, 2, 0.28 * (i + 1), 12])), s = spawn(env);
-  run(s, env, fwd, 2);
-  assert.ok(s.y > 2.1, `climbed to ${s.y}`);
-});
-test("vaults low walls at speed and mantles high ones", () => {
-  for (const [top, kind] of [[0.9, "vault"], [1.8, "mantle"]]) {
-    const env = world([-3, 0, 4, 3, top, 7]), s = spawn(env), seen = [];
-    run(s, env, fwd, 2, () => {
-      seen.push(...s.events);
-      if (s.y > top - 0.05 && s.mode === "ground") s.done = true;
-    });
-    assert.ok(s.done && seen.includes(kind), `${kind} over ${top}: ${[...new Set(seen)]}`);
-  }
-});
-test("climbs any wall, turns both kinds of corner, tops out", () => {
-  const env = world([-3, 0, 4, 3, 9, 10]), s = spawn(env, 3);
-  run(s, env, fwd, 1);
-  assert.equal(s.mode, "climb", "pushing into a wall is enough");
-  run(s, env, { ...none, r: 1, x: -1 }, 2.6);
-  assert.equal(s.mode, "climb");
-  assert.ok(Math.abs(s.nx) > 0.9, `wrapped the outside corner, normal ${s.nx},${s.nz}`);
-  s.stamina = 1;
-  for (let i = 0; i < 400 && s.mode !== "ground"; i++) step(s, fwd, DT, env);
-  assert.ok(s.y > 8.9 && s.mode === "ground", `on top: ${s.y} ${s.mode}`);
-});
-test("slick stone cannot be climbed, stamina runs out", () => {
-  const slick = world([-3, 0, 4, 3, 9, 10, TAG.SLICK]), a = spawn(slick, 3);
-  run(a, slick, { ...fwd, jump: true, first: press }, 1.5);
-  assert.ok(a.y < 1);
-  const tall = world([-3, 0, 4, 3, 60, 10]), b = spawn(tall, 3);
-  let top = 0;
-  run(b, tall, { ...fwd, jump: true, first: press }, 14, () => (top = Math.max(top, b.y)));
-  assert.ok(top > 18 && top < 32, `one bar of stamina climbs ${top}`);
-});
-test("slides under a gap that blocks standing", () => {
-  const env = world([-3, 0.85, 8, 3, 4, 10]), s = spawn(env);
-  run(s, env, { ...fwd, sprint: true }, 0.8);
-  run(s, env, { ...fwd, crouch: true, first: { crouchPressed: true } }, 1.4);
-  assert.ok(s.z > 10.3, `came out at ${s.z}`);
-  const b = spawn(env);
-  let stood = false;
-  run(b, env, { ...fwd, x: 0, z: 0.45 }, 6, () => (stood ||= b.z > 8.2 && b.z < 9.8 && b.h > 1));
-  assert.ok(b.z > 10.3 && !stood && b.h > 1, `crawls through and stands again: ${b.z} ${stood} ${b.h}`);
-  const c = createBody({ x: 0, y: 0.02, z: 9 });
-  c.h = 0.72;
-  run(c, env, none, 0.3);
-  assert.ok(c.h < 1, "stays low without headroom");
-});
-test("never tunnels through a thin wall at any speed", () => {
-  const env = world([-9, 0, 5, 9, 20, 5.12, TAG.SLICK]);
-  for (let i = 0; i < 60; i++) {
-    const s = createBody({ x: i * 0.1 - 3, y: 1 + (i % 7), z: 2 });
-    s.vz = 8 + i * 0.4;
-    s.vy = (i % 11) - 5;
-    run(s, env, fwd, 0.6);
-    assert.ok(s.z < 5, `case ${i} leaked to ${s.z}`);
-  }
-});
-test("a longer run becomes a sprint, and stopping ends it", () => {
-  const env = world(), s = spawn(env, -40);
-  run(s, env, fwd, 0.6);
-  assert.ok(s.vz < 5.6);
-  run(s, env, fwd, 1);
-  assert.ok(s.vz > 8, `sprints at ${s.vz}`);
-  run(s, env, none, 0.5);
-  run(s, env, fwd, 0.4);
-  assert.ok(s.vz < 5.6);
-});
-test("walking off a platform beside a zipline rides it; holding jump glides", () => {
-  const env = world([-2, 0, -4, 2, 6, 0]);
-  env.zips = [{ a: { x: 0, y: 7.7, z: -0.6 }, b: { x: 0, y: 3, z: 22 } }];
-  const s = createBody({ x: 0, y: 6.05, z: -3 }), seen = new Set();
-  run(s, env, fwd, 4, () => s.events.forEach((e) => seen.add(e)));
-  assert.ok(seen.has("zip") && s.z > 18, `${[...seen]} ${s.z}`);
-  const drop = (jump) => {
-    const g = createBody({ x: 5, y: 12, z: 0 });
-    g.leaf = true;
-    run(g, world(), { ...none, jump }, 1.5);
-    return g.y;
-  };
-  assert.ok(drop(true) > 7 && drop(false) < 0.1);
-});
-test("open slopes are walked, not vaulted", () => {
-  const t = [-9, 0, 2, 9, 9.3, 14, 9, 0, 2, -9, 0, 2, -9, 9.3, 14, 9, 9.3, 14], env = world(), all = [...env.col.t, ...t];
-  const hill = { col: new Collider(new Float32Array(all), new Uint8Array(all.length / 9)) }, s = spawn(hill), seen = new Set();
-  run(s, hill, fwd, 2, () => s.events.forEach((e) => seen.add(e)));
-  assert.ok(s.y > 3 && !seen.has("vault") && !seen.has("mantle") && !seen.has("grab"), `${s.y} ${[...seen]}`);
+test("rising air opens the glider and lifts", () => { let ok = 0; for (const q of w.updrafts) { const s = at({ x: q.x, y: q.y + 3, z: q.z }), y = s.y; let top = y; go(s, still, 6, env, (b) => (top = Math.max(top, b.y))); if (top - y > 12) ok++; } assert.ok(ok / w.updrafts.length > 0.75, `${ok} of ${w.updrafts.length}`); });
+test("holding jump in the air glides a long way", () => { const p = open(), s = at({ x: p.x, y: p.y + 45, z: p.z }), a = { x: s.x, z: s.z }, l = Math.hypot(s.x, s.z) || 1; go(s, { x: -p.x / l, z: -p.z / l, f: 1, jump: true }, 12); assert.ok(Math.hypot(s.x - a.x, s.z - a.z) > 60, `${Math.hypot(s.x - a.x, s.z - a.z)}`); });
+test("swims in the lake and climbs out onto an isle", () => { const q = w.land.isles[0], s = at({ x: q.x, y: w.lake.y, z: q.z }); for (let d = 0; d < 80; d += 1) { s.x = q.x + d; if (w.water(s.x, s.z) - w.height(s.x, s.z) > 2) break; } s.y = w.lake.y - 0.5; go(s, still, 1); assert.equal(s.mode, "swim"); let top = 0; go(s, { x: -1, f: 1 }, 14, env, (b) => (top = Math.max(top, b.y))); assert.ok(top > w.lake.y + 1, `${top}`); });
+test("nobody leaves the island or the Tag ring", () => { const s = at({ x: 480, y: 60, z: 0 }); go(s, { x: 1, f: 1, jump: true }, 12); assert.ok(Math.hypot(s.x, s.z) <= w.limit + 0.1); const p = open(), e = { ...env, ring: { x: p.x, z: p.z, r: 10 } }, b = at(p); go(b, { x: 1, f: 1 }, 6, e); assert.ok(Math.hypot(b.x - p.x, b.z - p.z) <= 10.1); });
+// Wander for minutes with random input: never falls through, never gets stuck inside things
+for (const seed of [1, 2, 3, 4]) test(`three minutes of unscripted wandering, ${seed}`, () => {
+  const r = stream("wander", seed), s = at(w.spawns[seed]); let a = r.next() * 6.28, bad = 0, inside = 0, jump = false, far = 0, press = false;
+  go(s, (q, i) => { if (i % 40 === 0) (a += r.range(-1, 1)), (press = r.next() < 0.35), (jump = press); else press = false; if (r.next() < 0.02) jump = false; return { x: Math.sin(a), z: Math.cos(a), f: s.mode === "climb" ? 1 : 1, r: 0, jump, jumpPressed: press }; }, 180, env, (q) => { if (q.y < w.height(q.x, q.z) - 0.6 && q.mode !== "swim") bad++; if (q.mode === "ground" && w.col.touches(q.x, q.y + q.h / 2, q.z, 0.12)) inside++; far = Math.max(far, Math.hypot(q.x - w.spawns[seed].x, q.z - w.spawns[seed].z)); });
+  assert.ok(bad < 5, `${bad} frames under the ground`); assert.ok(inside < 5, `${inside} frames inside something`); // Lingering in one house is fine. Being unable to leave is not.
+  const out = far > 40 ? 99 : Math.max(...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => { const b = createBody({ x: s.x, y: s.y, z: s.z }), g = k * 0.785; go(b, { x: Math.sin(g), z: Math.cos(g), f: 1 }, 6); return Math.hypot(b.x - s.x, b.z - s.z); }));
+  assert.ok(out > 15, `went ${far | 0} m, and could only get ${out | 0} m from there`);
 });

@@ -3,17 +3,17 @@ import * as THREE from "three";
 export const HATS = [
   { name: "None", need: 0 },
   { name: "Acorn cap", need: 1, of: "rounds", how: "Play a round" },
-  { name: "Flower crown", need: 3, of: "lit", how: "Light 3 lanterns" },
-  { name: "Toadstool", need: 5, of: "found", how: "Find 5 rabbits" },
+  { name: "Flower crown", need: 3, of: "charms", how: "Gather 3 charms" },
+  { name: "Toadstool", need: 5, of: "found", how: "Find 5 hiders" },
   { name: "Leaf hood", need: 2, of: "won", how: "Win twice as a hider" },
   { name: "Star crown", need: 3, of: "daily", how: "Finish 3 different daily worlds" },
 ];
 const KEY = "hs.stats";
 export function stats() {
   try {
-    return { rounds: 0, lit: 0, found: 0, won: 0, daily: 0, hat: 0, ...JSON.parse(localStorage[KEY] || "{}") };
+    return { rounds: 0, charms: 0, found: 0, won: 0, daily: 0, hat: 0, kind: 0, ...JSON.parse(localStorage[KEY] || "{}") };
   } catch {
-    return { rounds: 0, lit: 0, found: 0, won: 0, daily: 0, hat: 0 };
+    return { rounds: 0, charms: 0, found: 0, won: 0, daily: 0, hat: 0, kind: 0 };
   }
 }
 export const has = (i, s = stats()) => !HATS[i].of || s[HATS[i].of] >= HATS[i].need;
@@ -48,4 +48,7 @@ export function hat(i) {
     for (let k = 0; k < 7; k++) { const a = (k / 7) * 6.283; add(new THREE.OctahedronGeometry(0.026), mat("#fff0b0", { emissive: "#ffc94a", emissiveIntensity: 1.6 }), Math.cos(a) * 0.1, 0.05, Math.sin(a) * 0.1); }
   }
   return g;
+}
+export function become(kind) {
+  try { localStorage[KEY] = JSON.stringify({ ...stats(), kind }); } catch {}
 }

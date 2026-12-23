@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><style>body{margin:0;overflow:hidden}canvas{width:100vw;height:100vh;display:block}</style><canvas id="c"></canvas>
+<script type="module">
+// Development only: look at a generated world from any point, without the game.
+import { makeWorld } from "../shared/world.js"; import { Stage } from "../client/view.js";
+const q = new URLSearchParams(location.search), s = (window.stage = new Stage(document.querySelector("#c"))), t0 = performance.now(), w = (window.w = makeWorld(q.get("seed") || "Amber")); window.tGen = performance.now() - t0; const t1 = performance.now(); s.quality(2); s.scale = 1; s.resize(); s.load(w); window.tLoad = performance.now() - t1;
+window.view = { x: 0, y: 60, z: 0, tx: 0, ty: 20, tz: 100 }; let last = performance.now(), T = 0; window.ft = [];
+const f = (n) => { requestAnimationFrame(f); const dt = (n - last) / 1000; last = n; T += dt; ft.push(dt * 1000); if (ft.length > 120) ft.shift(); const v = view; s.cam.position.set(v.x, v.y, v.z); s.cam.lookAt(v.tx, v.ty, v.tz); s.draw({ x: v.fx ?? v.tx, y: v.fy ?? v.ty, z: v.fz ?? v.tz, h: 1.25 }, T, dt); window.ready = true; }; requestAnimationFrame(f);
+</script>

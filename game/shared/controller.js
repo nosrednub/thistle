@@ -4,14 +4,14 @@ import { TAG } from "./collide.js";
 
 export const DT = 1 / 60;
 export const TUNE = {
-  run: 5.4, sprint: 8.4, crouch: 2.5, swim: 3.4,
+  run: 5.6, sprint: 9, crouch: 2.6, swim: 4.2,
   accel: 42, brake: 48, turnBrake: 74, airAccel: 17,
   jump: 8.6, gravityUp: 22, gravityDown: 31, gravityCut: 58,
   coyote: 0.11, buffer: 0.14,
-  climb: 2.7, leap: 7.2, wallKick: 6.6,
+  climb: 3.3, leap: 8, wallKick: 6.6,
   slideFriction: 5.2, slideBoost: 1.6,
-  glideFall: 1.9, glideSpeed: 9.4, bounce: 14.5, zip: 13,
-  climbDrain: 0.105, hangDrain: 0.02, glideDrain: 0.09, leapCost: 0.17, regen: 0.42,
+  glideFall: 1.75, glideSpeed: 12.5, bounce: 16.5, zip: 11, updraft: 9.5,
+  climbDrain: 0.062, hangDrain: 0.004, glideDrain: 0.028, leapCost: 0.09, regen: 0.5,
 };
 const R = 0.33, STAND = 1.25, LOW = 0.72, WALK = 0.64;
 const REACH = 2.05; // highest ledge the paws can catch, from the feet
@@ -21,7 +21,7 @@ export function createBody(spawn) {
     x: spawn.x, y: spawn.y, z: spawn.z, vx: 0, vy: 0, vz: 0, yaw: spawn.yaw || 0,
     mode: "air", h: STAND, stamina: 1, tired: false, coyote: 0, buffer: 0, release: 0,
     nx: 0, ny: 0, nz: 1, gx: 0, gy: 1, gz: 0, leap: 0, lx: 0, ly: 0, lz: 0, stun: 0,
-    travel: 0, leaf: false, runT: 0, push: 0, airT: 0, zipWait: 0, loose: 0, duck: false, zip: null, mantle: null, cut: false, events: [],
+    travel: 0, leaf: true, runT: 0, push: 0, airT: 0, ropeWait: 0, loose: 0, duck: false, rope: null, w: null, lost: 0, mantle: null, cut: false, events: [],
   };
 }
 
@@ -39,12 +39,14 @@ function clip(s, nx, ny, nz) {
 // Push the capsule out of whatever it overlaps. Returns the best floor found.
 function resolve(s, col) {
   let floor = null;
+  s.skid = false;
   for (let pass = 0; pass < 5; pass++) {
     let deep = 0.0005, b = null;
     for (const c of centers(s.h))
       col.sphere(s.x, s.y + c, s.z, R, (nx, ny, nz, depth, tag, py) => {
         if (depth > deep) (deep = depth), (b = { nx, ny, nz, depth, tag, py });
         if (ny > WALK && (!floor || ny > floor.ny)) floor = { nx, ny, nz, tag };
+        else if (ny > 0.3) s.skid = true;
       });
     if (!b) break;
     if (b.ny > WALK) {
@@ -63,7 +65,7 @@ function resolve(s, col) {
   return floor;
 }
 
-const climbable = (hit) => hit && hit.tag === TAG.NORMAL && hit.ny < 0.6 && hit.ny > -0.45;
+const climbable = (hit) => hit && hit.tag === TAG.NORMAL && hit.ny < 0.68 && hit.ny > -0.62;
 
 // low: only accept a running vault (sprinting hops low obstacles by itself).
 function tryMantle(s, col, dx, dz, fromClimb, low) {
@@ -105,8 +107,11 @@ function attach(s, col, dx, dz) {
     if (!climbable(hit) || -(hit.nx * dx + hit.nz * dz) < 0.45) continue;
     s.mode = "climb";
     s.nx = hit.nx; s.ny = hit.ny; s.nz = hit.nz;
+    // Arriving with speed carries a little way up the wall.
+    s.w = [0, Math.max(0, Math.min(3, s.vy * 0.4)), 0];
     s.vx = s.vy = s.vz = 0;
     s.leap = 0;
+    s.lost = 0;
     s.events.push("grab");
     return true;
   }
@@ -119,103 +124,146 @@ function drop(s, wait = 0.3) {
   s.leap = 0;
 }
 
+// What the surface is like under the climber: five feelers, averaged, so a bulging wall, a
+// root or a cave mouth reads as one continuous slope instead of a series of facets.
+const HOLD = 0.4, HALFWAY = 0.62;
+function feel(col, cx, cy, cz, n, t, r, out) {
+  let k = 0, x = 0, y = 0, z = 0, d = 0;
+  for (const [a, b, w] of [[0, 0, 2], [0.34, 0, 1], [-0.34, 0, 1], [0, 0.24, 1], [0, -0.24, 1]]) {
+    const ox = cx + t[0] * a + r[0] * b, oy = cy + t[1] * a + r[1] * b, oz = cz + t[2] * a + r[2] * b;
+    const h = col.ray(ox, oy, oz, -n[0], -n[1], -n[2], 1.0);
+    if (!h || h.tag !== TAG.NORMAL || h.ny < -0.75) continue;
+    k += w; x += h.nx * w; y += h.ny * w; z += h.nz * w; d += h.d * w;
+  }
+  if (!k) return false;
+  const l = Math.hypot(x, y, z) || 1;
+  out.nx = x / l; out.ny = y / l; out.nz = z / l; out.d = d / k; out.k = k;
+  return true;
+}
+// Under eaves or a jutting ledge with nowhere to go but up: reach out for the lip and swing over it.
+function overLip(s, col, ex, ez) {
+  const cx = s.x, cy = s.y + HALFWAY, cz = s.z, roof = col.ray(cx, cy, cz, 0, 1, 0, 1.15);
+  if (!roof || roof.ny > -0.25) return false;
+  for (const low of [0, 0.45]) for (let o = 0.6; o < 2.6; o += 0.2) {
+    const x = cx + ex * o, z = cz + ez * o, y = cy - low;
+    if (!col.clear(cx, y, cz, x, y, z)) break;
+    if (col.touches(x, y, z, 0.3) || col.ray(x, y, z, 0, 1, 0, 2.7 + low)) continue;
+    const ix = x - ex * 0.62, iz = z - ez * 0.62, top = col.ray(ix, cy + 2.6, iz, 0, -1, 0, 2.6);
+    if (!top || top.ny < 0.15 || top.tag !== TAG.NORMAL) continue;
+    const stand = top.ny > WALK && fits(col, ix, top.y + 0.03, iz, LOW), k = stand ? 0 : HOLD;
+    const x1 = top.x + top.nx * k, y1 = stand ? top.y + 0.01 : top.y + top.ny * k - HALFWAY, z1 = top.z + top.nz * k;
+    if (!stand && (top.ny > 0.68 || col.touches(x1, y1 + HALFWAY, z1, 0.26))) continue;
+    s.mantle = { x0: s.x, y0: s.y, z0: s.z, x1, y1, z1, t: 0, dx: -ex, dz: -ez, time: 0.85, exit: 1.6, vault: false, out: { x: cx + ex * o * 1.25, z: cz + ez * o * 1.25 }, hold: stand ? null : [top.nx, top.ny, top.nz] };
+    s.mode = "mantle"; s.stamina -= 0.05; s.w = null; s.vx = s.vy = s.vz = 0; s.events.push("mantle");
+    return true;
+  }
+  return false;
+}
+const F = {};
 function climb(s, u, dt, col, T) {
-  const flat = Math.hypot(s.nx, s.nz) || 1, fx = -s.nx / flat, fz = -s.nz / flat;
-  s.yaw = Math.atan2(fx, fz);
+  let n = [s.nx, s.ny, s.nz];
+  const flat = Math.hypot(n[0], n[2]) || 1, fx = -n[0] / flat, fz = -n[2] / flat;
+  const turn = Math.atan2(fx, fz) - s.yaw;
+  s.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-14 * dt));
   if (u.crouchPressed || s.stamina <= 0) {
     if (s.stamina <= 0) s.tired = true;
-    return drop(s);
+    s.vx = n[0] * 1.5; s.vz = n[2] * 1.5; s.vy = 0;
+    return drop(s, 0.45);
   }
-  // Tangent basis on the surface: t is up the wall, r is to the climber's right.
-  const tl = Math.sqrt(1 - s.ny * s.ny) || 1,
-    tx = (-s.ny * s.nx) / tl, ty = (1 - s.ny * s.ny) / tl, tz = (-s.ny * s.nz) / tl,
-    rx = -fz, rz = fx;
+  // Up the surface, and to the climber's right along it
+  const q = Math.sqrt(1 - n[1] * n[1]) || 1, t = [(-n[1] * n[0]) / q, q, (-n[1] * n[2]) / q], r = [-fz, 0, fx];
   if (u.jumpPressed && s.leap <= 0) {
     s.buffer = 0;
-    if (u.f > 0.3 || Math.abs(u.r) > 0.3) {
+    if (u.f > -0.3 && Math.hypot(u.f, u.r) > 0.3) {
       const l = Math.hypot(u.f, u.r);
-      s.leap = 0.3;
-      s.lx = (tx * u.f + rx * u.r) / l; s.ly = (ty * u.f) / l; s.lz = (tz * u.f + rz * u.r) / l;
+      s.leap = 0.34;
+      s.lx = (t[0] * u.f + r[0] * u.r) / l; s.ly = (t[1] * u.f) / l; s.lz = (t[2] * u.f + r[2] * u.r) / l;
       s.stamina -= T.leapCost;
       s.events.push("leap");
     } else {
-      s.vx = (s.nx / flat) * T.wallKick; s.vz = (s.nz / flat) * T.wallKick; s.vy = T.jump;
-      s.yaw = Math.atan2(s.nx, s.nz);
-      drop(s, 0.22);
+      s.vx = (n[0] / flat) * T.wallKick; s.vz = (n[2] / flat) * T.wallKick; s.vy = T.jump * 0.9;
+      s.yaw = Math.atan2(n[0], n[2]);
+      drop(s, 0.25);
       s.cut = false;
       s.events.push("walljump");
       return;
     }
   }
-  let dx, dy, dz;
+  // Limbs have weight: speed builds and settles, and overhangs are slower than slabs.
+  const w = s.w || (s.w = [0, 0, 0]);
   if (s.leap > 0) {
-    const v = T.leap * Math.min(1, s.leap / 0.16);
-    (dx = s.lx * v * dt), (dy = s.ly * v * dt), (dz = s.lz * v * dt);
+    const v = T.leap * Math.min(1, s.leap / 0.18);
+    w[0] = s.lx * v; w[1] = s.ly * v; w[2] = s.lz * v;
     s.leap -= dt;
   } else {
-    const l = Math.max(1, Math.hypot(u.f, u.r)), v = (T.climb * dt) / l;
-    dx = (tx * u.f + rx * u.r) * v; dy = ty * u.f * v; dz = (tz * u.f + rz * u.r) * v;
+    const l = Math.max(1, Math.hypot(u.f, u.r)), v = (T.climb * (n[1] < -0.1 ? 0.7 : 1 + Math.max(0, n[1]) * 0.7)) / l, k = 1 - Math.exp(-11 * dt);
+    w[0] += ((t[0] * u.f + r[0] * u.r) * v - w[0]) * k; w[1] += (t[1] * u.f * v - w[1]) * k; w[2] += ((t[2] * u.f + r[2] * u.r) * v - w[2]) * k;
   }
-  const moved = Math.hypot(dx, dy, dz);
-  s.stamina -= (moved > 1e-5 ? T.climbDrain : T.hangDrain) * dt;
-  const half = 0.66;
-  let cx = s.x, cy = s.y + half, cz = s.z;
-  if (dy > 1e-5) {
-    const head = col.ray(cx, cy + 0.62, cz, fx, 0, fz, 1);
-    if ((!head || head.ny > 0.6) && tryMantle(s, col, fx, fz, true)) return;
-    const roof = col.ray(cx, cy, cz, 0, 1, 0, 0.72);
-    if (roof && roof.ny < -0.45) dy = 0;
+  let cx = s.x, cy = s.y + HALFWAY, cz = s.z, dx = w[0] * dt, dy = w[1] * dt, dz = w[2] * dt, moved = Math.hypot(dx, dy, dz);
+  const going = moved > 0.3 * dt;
+  s.stamina -= (going ? T.climbDrain * (n[1] > 0.35 ? 0.5 : 1) : T.hangDrain) * dt;
+  if (u.f > 0.2 || s.leap > 0) {
+    const head = col.ray(cx, cy + 0.6, cz, fx, 0, fz, 0.95);
+    if ((!head || head.ny > 0.6) && tryMantle(s, col, fx, fz, true)) return void (s.w = null);
+    if (s.leap <= 0 && u.f > 0.2 && overLip(s, col, -fx, -fz)) return;
   }
   if (dy < 0) {
-    const ground = col.ray(cx, cy, cz, 0, -1, 0, half + 0.06);
-    if (ground && ground.ny > WALK) return drop(s, 0.25);
+    const g = col.ray(cx, cy, cz, 0, -1, 0, HALFWAY + 0.08);
+    if (g && g.ny > WALK) return (s.w = null), drop(s, 0.25);
   }
-  const place = (hit) => {
-    const k = 1 - Math.exp(-16 * dt);
-    let nx = s.nx + (hit.nx - s.nx) * k, ny = s.ny + (hit.ny - s.ny) * k, nz = s.nz + (hit.nz - s.nz) * k;
-    const l = Math.hypot(nx, ny, nz) || 1;
-    s.nx = nx / l; s.ny = ny / l; s.nz = nz / l;
-    const gx = hit.x + hit.nx * 0.4, gy = hit.y + hit.ny * 0.4, gz = hit.z + hit.nz * 0.4, m = 1 - Math.exp(-30 * dt);
-    // Keep the travel, correct only the distance to the wall.
-    const off = (gx - cx) * hit.nx + (gy - cy) * hit.ny + (gz - cz) * hit.nz;
-    cx += hit.nx * off * m; cy += hit.ny * off * m; cz += hit.nz * off * m;
-  };
-  if (moved > 1e-5) {
-    // An inside corner: turn onto the wall that blocks the way.
-    const ahead = col.ray(cx, cy, cz, dx / moved, dy / moved, dz / moved, 0.42);
+  const lean = (h, k) => { n = [n[0] + (h.nx - n[0]) * k, n[1] + (h.ny - n[1]) * k, n[2] + (h.nz - n[2]) * k]; const l = Math.hypot(...n) || 1; n = n.map((v) => v / l); };
+  if (going) {
+    const mx = dx / moved, my = dy / moved, mz = dz / moved, ahead = col.ray(cx, cy, cz, mx, my, mz, 0.38 + moved);
     if (ahead) {
-      if (climbable(ahead)) {
-        s.nx = ahead.nx; s.ny = ahead.ny; s.nz = ahead.nz;
-      }
-      dx = dy = dz = 0;
-      if (ahead.tag === TAG.SLICK) s.events.push("slick");
+      // Something juts out: swing onto it if it can be held, or slide along it.
+      if (climbable(ahead)) lean(ahead, 1 - Math.exp(-9 * dt));
+      else if (ahead.tag === TAG.SLICK) s.events.push("slick");
+      const into = dx * ahead.nx + dy * ahead.ny + dz * ahead.nz;
+      if (into < 0) (dx -= ahead.nx * into), (dy -= ahead.ny * into), (dz -= ahead.nz * into);
     }
   }
-  let hit = col.ray(cx + dx, cy + dy, cz + dz, -s.nx, -s.ny, -s.nz, 1.05);
-  if (climbable(hit)) {
-    cx += dx; cy += dy; cz += dz;
-    s.travel += Math.hypot(dx, dy, dz);
-    place(hit);
-  } else {
-    if (hit?.tag === TAG.SLICK) s.events.push("slick");
-    // An outside corner: look back around the edge we just passed.
-    const side = dx * rx + dz * rz;
-    if (Math.abs(side) > 1e-5) {
-      const k = Math.sign(side),
-        wrap = col.ray(cx + rx * k * 0.5 + fx * 0.75, cy, cz + rz * k * 0.5 + fz * 0.75, -rx * k, 0, -rz * k, 0.9);
-      if (climbable(wrap)) {
-        s.nx = wrap.nx; s.ny = wrap.ny; s.nz = wrap.nz;
-        cx = wrap.x + wrap.nx * 0.42; cy = wrap.y; cz = wrap.z + wrap.nz * 0.42;
-        s.x = cx; s.y = cy - half; s.z = cz;
-        return;
+  if (feel(col, cx + dx, cy + dy, cz + dz, n, t, r, F)) (cx += dx), (cy += dy), (cz += dz), (s.travel += Math.hypot(dx, dy, dz));
+  else {
+    // Past an edge: reach back around it.
+    let round = null;
+    if (going) {
+      const mx = dx / moved, my = dy / moved, mz = dz / moved;
+      for (const [a, b] of [[0.5, 0.35], [0.62, 0.75]]) {
+        const ox = cx + mx * a - n[0] * b, oy = cy + my * a - n[1] * b, oz = cz + mz * a - n[2] * b;
+        if (!col.clear(cx, cy, cz, cx + mx * a, cy + my * a, cz + mz * a)) break;
+        round = col.ray(ox, oy, oz, -mx, -my, -mz, a + 0.5);
+        if (climbable(round) || (round && round.ny > WALK)) break;
+        round = null;
       }
     }
-    hit = col.ray(cx, cy, cz, -s.nx, -s.ny, -s.nz, 1.3);
-    if (climbable(hit)) place(hit);
-    else return drop(s, 0.1);
+    if (round && round.ny <= WALK) {
+      const k = 1 - Math.exp(-13 * dt), gx = round.x + round.nx * HOLD, gy = round.y + round.ny * HOLD, gz = round.z + round.nz * HOLD;
+      cx += (gx - cx) * k; cy += (gy - cy) * k; cz += (gz - cz) * k;
+      lean(round, k);
+      s.nx = n[0]; s.ny = n[1]; s.nz = n[2]; s.x = cx; s.y = cy - HALFWAY; s.z = cz; s.vx = s.vy = s.vz = 0;
+      return;
+    }
+    if (!feel(col, cx, cy, cz, n, t, r, F)) {
+      if ((s.lost = (s.lost || 0) + 1) < 5) return;
+      s.w = null;
+      return drop(s, 0.12);
+    }
+    w[0] *= 0.5; w[1] *= 0.5; w[2] *= 0.5;
   }
-  s.x = cx; s.y = cy - half; s.z = cz;
+  s.lost = 0;
+  lean(F, 1 - Math.exp(-12 * dt));
+  const fix = (HOLD - F.d) * (1 - Math.exp(-22 * dt));
+  cx += F.nx * fix; cy += F.ny * fix; cz += F.nz * fix;
+  let px = 0, py = 0, pz = 0;
+  col.sphere(cx, cy, cz, 0.3, (x, y, z, d) => { px += x * d; py += y * d; pz += z * d; });
+  cx += px * 0.4; cy += py * 0.4; cz += pz * 0.4;
+  s.nx = n[0]; s.ny = n[1]; s.nz = n[2]; s.x = cx; s.y = cy - HALFWAY; s.z = cz;
   s.vx = s.vy = s.vz = 0;
+  // The slope has eased enough to stand on
+  if (n[1] > 0.67) {
+    const g = col.ray(cx, cy + 0.2, cz, 0, -1, 0, 1.5);
+    if (g && g.ny > WALK && fits(col, cx, g.y + 0.05, cz, LOW)) { s.y = g.y + 0.02; s.mode = "ground"; s.h = LOW; s.vx = w[0]; s.vz = w[2]; s.gx = g.nx; s.gy = g.ny; s.gz = g.nz; s.w = null; s.coyote = T.coyote; s.release = 0.3; }
+  }
 }
 
 function mantle(s, dt, col) {
@@ -228,29 +276,95 @@ function mantle(s, dt, col) {
   const up = ease(0, m.vault ? 0.7 : 0.72), on = ease(m.vault ? 0 : 0.4, 1);
   s.x = m.x0 + (m.x1 - m.x0) * on; s.z = m.z0 + (m.z1 - m.z0) * on;
   s.y = m.y0 + (m.y1 - m.y0) * up + (m.vault ? Math.sin(m.t * Math.PI) * 0.12 : 0);
+  if (m.out) {
+    const k = m.t * m.t * (3 - 2 * m.t), i = 1 - k, a = i * i * i, b = 3 * i * i * k, c = 3 * i * k * k, d = k * k * k;
+    s.x = (a * m.x0) + (b + c) * m.out.x + d * m.x1; s.z = (a * m.z0) + (b + c) * m.out.z + d * m.z1; s.y = (a + b) * m.y0 + (c + d) * m.y1;
+  }
   s.h = LOW;
   if (m.t < 1) return;
+  if (m.hold) {
+    [s.nx, s.ny, s.nz] = m.hold; s.mode = "climb"; s.h = STAND; s.lost = 0; s.leap = 0; s.w = [0, 0, 0]; s.mantle = null;
+    return;
+  }
   s.mode = "ground";
   s.coyote = TUNE.coyote;
   s.vx = m.dx * m.exit; s.vz = m.dz * m.exit; s.vy = 0;
   s.mantle = null;
 }
 
-function rideZip(s, u, dt, T) {
-  const z = s.zip, l = Math.hypot(z.b.x - z.a.x, z.b.y - z.a.y, z.b.z - z.a.z);
-  z.v = Math.min(T.zip, z.v + 14 * dt);
-  z.u += (z.v * dt) / l;
-  const dx = (z.b.x - z.a.x) / l, dy = (z.b.y - z.a.y) / l, dz = (z.b.z - z.a.z) / l;
-  s.x = z.a.x + dx * l * z.u; s.y = z.a.y + dy * l * z.u - 1.62; s.z = z.a.z + dz * l * z.u;
-  s.yaw = Math.atan2(dx, dz);
-  if (z.u >= 0.985 || u.jumpPressed || u.crouchPressed) {
-    s.vx = dx * z.v * 0.8; s.vz = dz * z.v * 0.8; s.vy = u.jumpPressed ? T.jump * 0.85 : 0;
-    s.buffer = 0;
-    s.zip = null;
-    s.zipWait = 1.2;
-    s.cut = true;
+// ---- Ropes. Hand over hand, whichever way you want to go. Steep ones climb like a ladder.
+export function ropePoint(q, u, out = {}) {
+  out.x = q.a.x + (q.b.x - q.a.x) * u; out.z = q.a.z + (q.b.z - q.a.z) * u; out.y = q.a.y + (q.b.y - q.a.y) * u - 4 * q.sag * u * (1 - u);
+  return out;
+}
+const HANG = 1.6, P0 = {}, P1 = {};
+function onRope(s, u, dt, T, col) {
+  const q = s.rope, L = Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y, q.b.z - q.a.z), e = 0.5 / L;
+  ropePoint(q, Math.max(0, q.u - e), P0); ropePoint(q, Math.min(1, q.u + e), P1);
+  const l = Math.hypot(P1.x - P0.x, P1.y - P0.y, P1.z - P0.z) || 1, tx = (P1.x - P0.x) / l, ty = (P1.y - P0.y) / l, tz = (P1.z - P0.z) / l, h = Math.hypot(tx, tz);
+  const along = q.steep ? u.f * Math.sign(q.b.y - q.a.y) : h > 0.05 ? (u.x * tx + u.z * tz) / h : 0, dir = Math.abs(along) > 0.25 ? Math.sign(along) : 0, rise = dir * ty;
+  const top = !dir ? 0 : q.steep ? 3.1 : rise > 0 ? 3.9 - 2.2 * rise : 4.2 + 11 * -rise;
+  q.v += (dir * Math.min(T.zip, top) * Math.min(1, Math.abs(along) * 1.3) - q.v) * (1 - Math.exp(-(dir ? (rise < 0 ? 2.2 : 7) : 8) * dt));
+  q.u += (q.v * dt) / L;
+  s.travel += Math.abs(q.v) * dt;
+  if (dir && !q.steep) { const d = Math.atan2(tx * dir, tz * dir) - s.yaw; s.yaw += Math.atan2(Math.sin(d), Math.cos(d)) * (1 - Math.exp(-10 * dt)); }
+  const off = u.jumpPressed || u.crouchPressed, end = (q.u < 0.012 && dir < 0) || (q.u > 0.988 && dir > 0);
+  q.u = Math.min(1 - 0.006, Math.max(0.006, q.u));
+  ropePoint(q, q.u, P0);
+  // The body swings out behind the hands as it speeds up.
+  s.x = P0.x; s.z = P0.z; s.y = P0.y - HANG; s.vx = tx * q.v; s.vy = ty * q.v; s.vz = tz * q.v;
+  if (q.steep) { const k = Math.atan2(q.fx ?? 0, q.fz ?? 1); s.yaw = k; }
+  s.stamina = Math.min(1, s.stamina + (rise > 0 && dir ? -0.022 : 0.05) * dt);
+  // Feet find the ground where the rope runs low.
+  const g = col.ray(s.x, s.y + 1.1, s.z, 0, -1, 0, 1.1);
+  if (g && g.ny > WALK && dir && !q.steep && g.y > s.y + 0.4 && (dir > 0 ? q.u > 0.15 : q.u < 0.85) && fits(col, s.x, g.y + 0.03, s.z, LOW)) { s.y = g.y + 0.02; s.rope = null; s.ropeWait = 0.9; s.mode = "ground"; return; }
+  if (end || off || s.stamina <= 0) {
+    s.rope = null; s.ropeWait = end ? 0.8 : 0.45; s.buffer = 0;
+    if (end) {
+      // Step across onto whatever the rope is tied to.
+      let best = null, score = 9;
+      for (const d of [0.7, 1.1, 1.6, 2.1]) for (let i = 0; i < 12; i++) {
+        const a = i * 0.5236, x = s.x + Math.sin(a) * d, z = s.z + Math.cos(a) * d, f = col.ray(x, P0.y + 0.5, z, 0, -1, 0, 3.4);
+        if (!f || f.ny < 0.75) continue;
+        const v = d * 0.5 + Math.abs(f.y - s.y) * 0.8 - (Math.sin(a) * tx + Math.cos(a) * tz) * dir * 0.25 - (q.steep ? (f.y - s.y) * dir * 0.7 : 0);
+        if (v < score && fits(col, x, f.y + 0.04, z, STAND, 0.05)) (score = v), (best = f);
+      }
+      if (best) { const x = best.x - s.x, z = best.z - s.z, m = Math.hypot(x, z) || 1; s.mantle = { x0: s.x, y0: s.y, z0: s.z, x1: best.x, y1: best.y + 0.01, z1: best.z, t: 0, dx: x / m, dz: z / m, time: 0.42, exit: 1.5, vault: true }; s.mode = "mantle"; s.vx = s.vy = s.vz = 0; s.events.push("mantle"); return; }
+    }
+    s.vy = u.jumpPressed ? T.jump * 0.8 : 0; s.vx = s.vx * 0.85 + (u.jumpPressed ? u.x * 3 : 0); s.vz = s.vz * 0.85 + (u.jumpPressed ? u.z * 3 : 0);
+    s.cut = false;
     drop(s, 0.25);
   }
+}
+export function nearRope(s, ropes, reach = 1.25) {
+  let best = null, least = reach;
+  const hy = s.y + HANG - 0.1;
+  for (const q of ropes) {
+    const dx = q.b.x - q.a.x, dy = q.b.y - q.a.y, dz = q.b.z - q.a.z, l2 = q.steep ? dy * dy : dx * dx + dz * dz;
+    const u = Math.min(0.99, Math.max(0.01, (q.steep ? (hy - q.a.y) * dy : (s.x - q.a.x) * dx + (s.z - q.a.z) * dz) / l2));
+    ropePoint(q, u, P0);
+    const d = Math.hypot(P0.x - s.x, (P0.y - hy) * 0.8, P0.z - s.z);
+    if (d < least) (least = d), (best = { q, u, d });
+  }
+  return best;
+}
+function grabRope(s, u, env, wish) {
+  if (s.ropeWait > 0 || s.release > 0) return false;
+  const near = nearRope(s, env.ropes || []);
+  if (!near) return false;
+  const { q, u: at } = near, dx = q.b.x - q.a.x, dz = q.b.z - q.a.z, l = Math.hypot(dx, dz) || 1, along = (u.x * dx + u.z * dz) / l, air = s.mode === "air" || s.mode === "glide";
+  if (!air) {
+    ropePoint(q, at, P0);
+    const tx = P0.x - s.x, tz = P0.z - s.z, m = Math.hypot(tx, tz) || 1;
+    // On foot: walk into a hanging rope, or walk along one that is within reach and leaving.
+    if (q.steep ? m > 0.8 || (u.x * tx + u.z * tz) / m < 0.5 : !((at < 0.16 && along > 0.6) || (at > 0.84 && along < -0.6)) || wish < 0.5) return false;
+    if (q.steep) (q.fx = tx / m), (q.fz = tz / m);
+  } else if (q.steep) { const m = Math.hypot(s.vx, s.vz); if (m > 0.5) (q.fx = s.vx / m), (q.fz = s.vz / m); else (q.fx = Math.sin(s.yaw)), (q.fz = Math.cos(s.yaw)); }
+  s.rope = { a: q.a, b: q.b, sag: q.sag, steep: q.steep, fx: q.fx, fz: q.fz, u: at, v: q.steep ? 0 : ((s.vx * dx + s.vz * dz) / l) * 0.7 };
+  s.mode = "zip";
+  s.h = STAND;
+  s.events.push("zip");
+  return true;
 }
 
 // Is there a low opening ahead that a crawling rabbit fits and a standing one does not?
@@ -271,25 +385,15 @@ export function step(s, u, dt, env, T = TUNE) {
   s.release -= dt;
   s.stun -= dt;
   s.buffer = u.jumpPressed ? T.buffer : s.buffer - dt;
-  for (const l of env.leaves || [])
-    if (!s.leaf && Math.hypot(l.x - s.x, l.y - s.y - 0.6, l.z - s.z) < 1.2) {
-      s.leaf = true;
-      s.events.push("leaf");
-    }
   if (s.mode === "mantle") return mantle(s, dt, col);
-  if (s.mode === "zip") return rideZip(s, u, dt, T);
-  s.zipWait -= dt;
-  if (s.zipWait <= 0 && Math.hypot(u.x, u.z) > 0.25) {
-    const z = nearZip(s, env.zips || []), l = z && Math.hypot(z.b.x - z.a.x, z.b.z - z.a.z), to = z ? (u.x * (z.b.x - z.a.x) + u.z * (z.b.z - z.a.z)) / l : 0;
-    if (z && to > (s.mode === "air" || s.mode === "glide" ? -0.2 : 0.4) && (s.mode !== "ground" || z.u < 0.2)) {
-      s.mode = "zip";
-      s.zip = { a: z.a, b: z.b, u: z.u, v: 4 };
-      s.events.push("zip");
-      return;
-    }
-  }
+  if (s.mode === "zip") return onRope(s, u, dt, T, col);
+  s.ropeWait -= dt;
+  if (s.mode !== "climb" && s.mode !== "slide" && env.ropes && grabRope(s, u, env, Math.hypot(u.x, u.z))) return;
   if (s.mode === "climb") return climb(s, u, dt, col, T);
 
+  // Rising air fills the glider by itself.
+  const lift = env.updrafts?.find((q) => (s.x - q.x) ** 2 + (s.z - q.z) ** 2 < q.r * q.r && s.y > q.y - 2 && s.y < q.h);
+  if (lift && (s.mode === "air" || (s.mode === "ground" && u.jumpPressed)) && !u.crouch) { s.mode = "glide"; s.vy = Math.max(s.vy, 3); s.buffer = 0; s.events.push("updraft"); }
   const wish = Math.min(1, Math.hypot(u.x, u.z)), wx = wish ? u.x / Math.hypot(u.x, u.z) : 0,
     wz = wish ? u.z / Math.hypot(u.x, u.z) : 0;
   const speed = Math.hypot(s.vx, s.vz);
@@ -338,8 +442,13 @@ export function step(s, u, dt, env, T = TUNE) {
     const face = [0.72, 0.4].map((up) => col.ray(s.x, s.y + up, s.z, wx, 0, wz, R + 0.2)).find((h) => h && h.ny < 0.6 && -(h.nx * wx + h.nz * wz) > 0.7);
     s.push = face ? s.push + dt : 0;
     if (s.push > 0.14 && s.release <= 0 && (tryMantle(s, col, wx, wz) || attach(s, col, wx, wz))) return void (s.push = 0);
-  } else s.push = 0;
-  if (s.mode === "swim" && s.buffer > 0 && wish && tryMantle(s, col, wx, wz)) return;
+  } else if (s.mode !== "swim") s.push = 0;
+  // Out of the water: haul up over an edge, or start up whatever stands in the way.
+  if (s.mode === "swim" && wish) {
+    const face = [0.35, 0.72].map((up) => col.ray(s.x, s.y + up, s.z, wx, 0, wz, R + 0.3)).find((h) => h && h.ny < 0.68);
+    s.push = face ? s.push + dt : 0;
+    if ((s.buffer > 0 || s.push > 0.12) && (tryMantle(s, col, wx, wz) || (face && attach(s, col, wx, wz)))) return void (s.push = 0);
+  }
   if (s.buffer > 0 && s.coyote > 0 && s.stun <= 0) {
     if (s.h === STAND || s.mode === "slide" || fits(col, s.x, s.y, s.z, STAND)) {
       s.vy = s.mode === "swim" ? T.jump * 0.8 : T.jump;
@@ -348,7 +457,7 @@ export function step(s, u, dt, env, T = TUNE) {
       s.cut = false;
       s.events.push("jump");
     }
-  } else if (!u.jump && s.mode === "glide") s.mode = "air";
+  } else if (!u.jump && s.mode === "glide" && !lift && (s.free = (s.free || 0) + dt) > 0.12) (s.mode = "air"), (s.free = 0);
   else if (s.mode === "air" && s.leaf && !s.tired && (u.jumpPressed || (u.jump && s.vy < -2.5 && s.airT > 0.3))) {
     s.mode = "glide";
     s.vy = Math.max(s.vy, 1.4);
@@ -386,8 +495,10 @@ export function step(s, u, dt, env, T = TUNE) {
     const target = u.crouch ? -2.2 : (depth - 0.86) * 5;
     s.vy += (target - s.vy) * (1 - Math.exp(-7 * dt));
   } else if (s.mode === "glide") {
-    s.vy += (-T.glideFall - s.vy) * (1 - Math.exp(-3.4 * dt));
-    s.stamina -= T.glideDrain * dt;
+    const up = lift ? T.updraft * Math.min(1, (lift.h - s.y) / 6 + 0.15) : -T.glideFall;
+    s.vy += (up - s.vy) * (1 - Math.exp(-(lift ? 2.4 : 3.4) * dt));
+    if (!lift) s.stamina -= T.glideDrain * dt;
+    if (u.jump) s.free = 0;
     if (s.stamina <= 0 || u.crouchPressed) (s.mode = "air"), (s.tired = s.stamina <= 0);
   } else if (s.mode === "air") {
     if (!u.jump && !s.cut && s.vy > 0) s.cut = true;
@@ -417,14 +528,17 @@ export function step(s, u, dt, env, T = TUNE) {
       }
     }
   }
+  // Scrabbling down something too steep: claws out, never a free fall.
+  if (s.mode === "air" && s.skid && s.vy < -7) s.vy += (-7 - s.vy) * (1 - Math.exp(-6 * dt));
   // Nobody glides out of the world.
   const far = Math.hypot(s.x, s.z);
-  if (env.limit && far > env.limit) {
+  if (env.limit && far > env.limit && !env.ring) {
     const nx = -s.x / far, nz = -s.z / far;
     s.x = -nx * env.limit; s.z = -nz * env.limit;
     clip(s, nx, 0, nz);
   }
-  if (s.mode === "swim") return;
+  if (env.ring) { const x = s.x - env.ring.x, z = s.z - env.ring.z, d = Math.hypot(x, z); if (d > env.ring.r) { s.x = env.ring.x + (x / d) * env.ring.r; s.z = env.ring.z + (z / d) * env.ring.r; clip(s, -x / d, 0, -z / d); } }
+  if (s.mode === "swim") { if (floor && env.water(s.x, s.z) - s.y < 0.92 && wish) (s.mode = "ground"), (s.vy = 0), (s.gx = floor.nx), (s.gy = floor.ny), (s.gz = floor.nz); return; }
   // Hold on to the ground over small dips
   if (grounded && s.mode !== "air" && !floor) {
     const g = col.ray(s.x, s.y + 0.4, s.z, 0, -1, 0, 0.72);
@@ -459,14 +573,4 @@ export function step(s, u, dt, env, T = TUNE) {
   s.stamina = Math.min(1, Math.max(0, s.stamina));
   if (s.stamina <= 0) s.tired = true;
   else if (s.stamina > 0.3) s.tired = false;
-}
-
-export function nearZip(s, zips) {
-  for (const z of zips) {
-    const dx = z.b.x - z.a.x, dy = z.b.y - z.a.y, dz = z.b.z - z.a.z, l2 = dx * dx + dy * dy + dz * dz,
-      u = Math.max(0, ((s.x - z.a.x) * dx + (s.y + 1.5 - z.a.y) * dy + (s.z - z.a.z) * dz) / l2);
-    if (u < 0.85 && Math.hypot(z.a.x + dx * u - s.x, z.a.y + dy * u - s.y - 1.5, z.a.z + dz * u - s.z) < 1.35)
-      return { ...z, u: Math.max(0.01, u) };
-  }
-  return null;
 }

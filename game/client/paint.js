@@ -70,7 +70,12 @@ export const spray = (kind) => (cache["s" + kind] ||= canvas(256, (ctx, N) => {
     ctx.fill();
     ctx.restore();
   };
-  if (kind === "grass") for (let i = 0; i < 58; i++) {
+  if (kind === "needle") {
+    // A fir bough: a stem, side twigs that shorten to the tip, and needles thick along each
+    const twig = (x, y, a, l) => { for (let t = 0; t < l; t += 3) { const k = t / l, px = x + Math.sin(a) * t, py = y - Math.cos(a) * t; for (const q of [-1, 1]) leaf(px, py, a + q * (0.75 + 0.3 * r()) * (1 - k * 0.55), 1.5, 9 + (1 - k) * 9 + r() * 5, (120 + 110 * k + 30 * r()) | 0); } };
+    for (let i = 0; i < 15; i++) { const k = i / 15, y = N - 6 - k * 205, l = 118 * Math.sin(0.55 + 2.35 * (1 - k)) ** 0.7 * (0.35 + 0.65 * (1 - k)) + 12; for (const q of [-1, 1]) twig(128, y, q * (1.12 - k * 0.45), l * (0.85 + r() * 0.2)); }
+    twig(128, N - 4, 0, 244);
+  } else if (kind === "grass") for (let i = 0; i < 58; i++) {
     const x = 58 + r() * 140, dx = (x - 128) * 0.69 + 40 * r() - 20, l = 30 + r() ** 1.5 * 200, w = 2.5 + 6 * r(), v = 143 + 109 * r();
     ctx.beginPath();
     ctx.moveTo(x - w, N);

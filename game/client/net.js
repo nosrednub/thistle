@@ -26,7 +26,7 @@ const friendly = (e) => ({
 
 export function solo(name, opts, on) {
   const room = new Room((id, m) => on(structuredClone(m)), opts);
-  room.join("me", name, opts.look);
+  room.join("me", name, opts.look, opts.kind);
   const stop = ticker((dt) => room.tick(dt));
   return { send: (m) => room.receive("me", m), close: stop, room, code: null };
 }
@@ -46,7 +46,7 @@ export function host(name, opts, on, tries = 0) {
         // Skip position updates for a link that is backed up; never skip events.
         if (c?.open && !(m.type === "snap" && c.dataChannel?.bufferedAmount > 60000)) c.send(m);
       }, opts);
-      room.join("host", name, opts.look);
+      room.join("host", name, opts.look, opts.kind);
       peer.on("connection", (c) => {
         const id = "p" + newCode() + newCode();
         let budget = 80, joined = false, heard = Date.now();
@@ -58,7 +58,7 @@ export function host(name, opts, on, tries = 0) {
         };
         const refill = setInterval(() => {
           budget = 80;
-          if (Date.now() - heard > 12000) (c.close(), drop());
+          if (Date.now() - heard > 25000) (c.close(), drop());
         }, 1000);
         c.on("data", (m) => {
           heard = Date.now();
@@ -67,7 +67,7 @@ export function host(name, opts, on, tries = 0) {
             if (m.version !== VERSION) return c.send({ type: "stale" });
             links.set(id, c);
             joined = room.players.size < 8;
-            room.join(id, m.name, m.look);
+            room.join(id, m.name, m.look, m.kind);
           } else if (joined) room.receive(id, m);
         });
         c.on("close", drop);
@@ -79,7 +79,7 @@ export function host(name, opts, on, tries = 0) {
   });
 }
 
-export function join(code, name, look, on, onLost) {
+export function join(code, name, { look, kind }, on, onLost) {
   return new Promise((ok, no) => {
     const peer = new Peer();
     let live = false, done = false;
@@ -98,7 +98,7 @@ export function join(code, name, look, on, onLost) {
       c.on("open", () => {
         live = true;
         clearTimeout(timer);
-        c.send({ type: "join", name, look, version: VERSION });
+        c.send({ type: "join", name, look, kind, version: VERSION });
         beat = setInterval(() => c.open && c.send({ type: "beat" }), 3000);
         ok({ send: (m) => c.open && c.send(m), close: () => ((done = true), clearInterval(beat), peer.destroy()), code: code.toUpperCase() });
       });

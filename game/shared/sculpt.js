@@ -1,0 +1,142 @@
+// Sculpting. A thing is described by blended volumes added and carved away, then given one
+// continuous skin. That is what makes walls bulge, roots spread and doorways wear smooth.
+import { clamp, Noise } from "./num.js";
+export const MAT = { rock: 0, stone: 1, wood: 2, bark: 3, thatch: 4, plaster: 5, turf: 6, cap: 7, glow: 8, cloth: 9, leaf: 10, crystal: 11, sand: 12, snow: 13 };
+const { sqrt, abs, max, min } = Math;
+const len = (x, y, z) => sqrt(x * x + y * y + z * z);
+// ---- Volumes. Each returns the distance to its surface. -------------------------------
+export const ball = (x, y, z, r) => (a, b, c) => len(a - x, b - y, c - z) - r;
+export const egg = (x, y, z, rx, ry, rz) => { const m = min(rx, ry, rz); return (a, b, c) => { const p = (a - x) / rx, q = (b - y) / ry, s = (c - z) / rz, k = len(p, q, s), g = len(p / rx, q / ry, s / rz); return g < 1e-6 ? -m : (k * (k - 1)) / g; }; };
+export const limb = (a, b, ra, rb = ra) => { const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], l2 = dx * dx + dy * dy + dz * dz || 1; return (x, y, z) => { const t = clamp(((x - a[0]) * dx + (y - a[1]) * dy + (z - a[2]) * dz) / l2, 0, 1); return len(x - a[0] - dx * t, y - a[1] - dy * t, z - a[2] - dz * t) - ra - (rb - ra) * t; }; };
+export const box = (x, y, z, hx, hy, hz, round = 0.1, yaw = 0) => { const s = Math.sin(yaw), c = Math.cos(yaw); return (a, b, q) => { const u = a - x, v = q - z, px = abs(u * c - v * s) - hx + round, py = abs(b - y) - hy + round, pz = abs(u * s + v * c) - hz + round; return len(max(px, 0), max(py, 0), max(pz, 0)) + min(max(px, py, pz), 0) - round; }; };
+// A round column whose radius changes with height
+export const drum = (x, z, y0, y1, r0, r1 = r0, round = 0.1) => (a, b, c) => { const t = clamp((b - y0) / (y1 - y0), 0, 1), h = sqrt((a - x) ** 2 + (c - z) ** 2) - (r0 + (r1 - r0) * t) + round, v = abs(b - (y0 + y1) / 2) - (y1 - y0) / 2 + round; return (len(max(h, 0), max(v, 0), 0) + min(max(h, v), 0) - round) * 0.92; };
+export const ring = (x, y, z, R, r) => (a, b, c) => { const q = sqrt((a - x) ** 2 + (c - z) ** 2) - R; return sqrt(q * q + (b - y) ** 2) - r; };
+export const below = (y) => (a, b) => b - y;
+
+export class Sculpt {
+  constructor(key = "s") { this.v = []; this.n = new Noise(key); this.parts = []; this.spots = []; this.lights = []; this.rough = null; this.amp = 0; }
+  add(f, mat, c, k = 0.3) { this.v.push({ f, mat, c, k, cut: false }); return this; }
+  // Carving can leave its own surface, such as plaster inside a stone house.
+  cut(f, k = 0.15, mat = null, c = null) { this.v.push({ f, mat, c, k, cut: true }); return this; }
+  // Uneven surface: amount in metres, and the size of its bumps.
+  weather(amp, size, amp2 = 0, size2 = 1) { this.amp = amp + amp2; this.rough = (x, y, z) => amp * this.n.at3(x / size, y / size, z / size) + (amp2 ? amp2 * this.n.at3(x / size2 + 9, y / size2, z / size2) : 0); return this; }
+  spot(kind, x, y, z, yaw = 0) { this.spots.push({ kind, x, y, z, yaw }); return this; }
+  light(x, y, z, c = "#ffb45c", r = 9) { this.lights.push({ x, y, z, c, r }); return this; }
+  d(x, y, z, list = this.v) {
+    let d = 1e3;
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i], k = v.k; let e = v.f(x, y, z);
+      if (v.cut) { e = -e; const h = max(k - abs(d - e), 0) / k; d = max(d, e) + h * h * k * 0.25; } else { const h = max(k - abs(d - e), 0) / k; d = min(d, e) - h * h * k * 0.25; }
+    }
+    return this.rough ? d + this.rough(x, y, z) : d;
+  }
+  paint(x, y, z) {
+    let d = 1e3, m = this.v[0];
+    for (const v of this.v) { const e = v.cut ? -v.f(x, y, z) : v.f(x, y, z); if (v.cut ? e > d - 0.02 : e < d) { if (!v.cut || v.mat != null) m = v; d = e; } }
+    return m;
+  }
+  // One skin over everything inside the box, by surface nets. Empty blocks are skipped.
+  mesh([x0, y0, z0, x1, y1, z1], S) {
+    const B = 6, nx = Math.ceil((x1 - x0) / S / B) * B + 1, ny = Math.ceil((y1 - y0) / S / B) * B + 1, nz = Math.ceil((z1 - z0) / S / B) * B + 1;
+    const f = new Float32Array(nx * ny * nz).fill(NaN), at = (i, j, k) => i + nx * (j + ny * k), half = (B * S) / 2, reach = half * 1.7321 * 1.25 + this.amp, live = [];
+    for (let k = 0; k < nz - 1; k += B) for (let j = 0; j < ny - 1; j += B) for (let i = 0; i < nx - 1; i += B) {
+      const cx = x0 + i * S + half, cy = y0 + j * S + half, cz = z0 + k * S + half;
+      if (abs(this.d(cx, cy, cz)) > reach + S) continue;
+      const near = this.v.filter((v) => v.f(cx, cy, cz) < reach * 2 + v.k + S);
+      live.push(i, j, k);
+      for (let c = k; c <= k + B; c++) for (let b = j; b <= j + B; b++) for (let a = i; a <= i + B; a++) { const q = at(a, b, c); if (f[q] !== f[q]) f[q] = this.d(x0 + a * S, y0 + b * S, z0 + c * S, near); }
+    }
+    const id = new Int32Array(f.length).fill(-1), pos = [], idx = [];
+    for (let q = 0; q < live.length; q += 3) for (let k = live[q + 2]; k < live[q + 2] + B; k++) for (let j = live[q + 1]; j < live[q + 1] + B; j++) for (let i = live[q]; i < live[q] + B; i++) {
+      const o = at(i, j, k), a = f[o], b = f[o + 1], c = f[o + nx], d = f[o + nx + 1], u = o + nx * ny, e = f[u], g = f[u + 1], h = f[u + nx], m = f[u + nx + 1];
+      const s = (a < 0) + (b < 0) + (c < 0) + (d < 0) + (e < 0) + (g < 0) + (h < 0) + (m < 0);
+      if (s === 0 || s === 8) continue;
+      let n = 0, x = 0, y = 0, z = 0;
+      const X = (p, q, v, w) => { if (p < 0 !== q < 0) n++, (x += p / (p - q)), (y += v), (z += w); }, Y = (p, q, v, w) => { if (p < 0 !== q < 0) n++, (y += p / (p - q)), (x += v), (z += w); }, Z = (p, q, v, w) => { if (p < 0 !== q < 0) n++, (z += p / (p - q)), (x += v), (y += w); };
+      X(a, b, 0, 0); X(c, d, 1, 0); X(e, g, 0, 1); X(h, m, 1, 1); Y(a, c, 0, 0); Y(b, d, 1, 0); Y(e, h, 0, 1); Y(g, m, 1, 1); Z(a, e, 0, 0); Z(b, g, 1, 0); Z(c, h, 0, 1); Z(d, m, 1, 1);
+      id[o] = pos.length / 3;
+      pos.push(x0 + (i + x / n) * S, y0 + (j + y / n) * S, z0 + (k + z / n) * S);
+    }
+    const quad = (s, a, b, c, d) => { if (a < 0 || b < 0 || c < 0 || d < 0) return; s ? idx.push(a, b, c, a, c, d) : idx.push(a, c, b, a, d, c); };
+    const sy = nx, sz = nx * ny;
+    for (let q = 0; q < live.length; q += 3) for (let k = live[q + 2]; k < live[q + 2] + B; k++) for (let j = live[q + 1]; j < live[q + 1] + B; j++) for (let i = live[q]; i < live[q] + B; i++) {
+      const o = at(i, j, k), s = f[o] < 0;
+      if (j && k && s !== f[o + 1] < 0) quad(s, id[o - sy - sz], id[o - sz], id[o], id[o - sy]);
+      if (i && k && s !== f[o + sy] < 0) quad(s, id[o - 1 - sz], id[o - 1], id[o], id[o - sz]);
+      if (i && j && s !== f[o + sz] < 0) quad(s, id[o - 1 - sy], id[o - sy], id[o], id[o - 1]);
+    }
+    return { pos, idx };
+  }
+  // Colour, material and baked shade for each point of the skin.
+  finish(box, S, dress = null) {
+    const { pos, idx } = this.mesh(box, S), n = pos.length / 3, nor = normals(pos, idx), col = new Float32Array(n * 3), mat = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2], a = nor[i * 3], b = nor[i * 3 + 1], c = nor[i * 3 + 2];
+      let m = this.paint(x - a * 0.05, y - b * 0.05, z - c * 0.05), id = m.mat, q = m.c;
+      const w = dress?.(x, y, z, a, b, c, m);
+      if (w) (id = w.mat), (q = w.c);
+      let ao = 1;
+      for (const [h, k] of [[0.5, 0.45], [1.6, 0.35]]) ao -= k * clamp(1 - this.d(x + a * h, y + b * h, z + c * h) / h, 0, 1);
+      const t = max(0.3, ao) * (0.94 + 0.1 * this.n.at3(x * 0.7, y * 0.7, z * 0.7));
+      col[i * 3] = q[0] * t; col[i * 3 + 1] = q[1] * t; col[i * 3 + 2] = q[2] * t; mat[i] = id;
+    }
+    return { pos: Float32Array.from(pos), nor, col, mat, idx: Uint32Array.from(idx) };
+  }
+}
+export function normals(pos, idx) {
+  const n = new Float32Array(pos.length);
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3, ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2], x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+    for (const q of [a, b, c]) (n[q] += x), (n[q + 1] += y), (n[q + 2] += z);
+  }
+  for (let i = 0; i < n.length; i += 3) { const l = len(n[i], n[i + 1], n[i + 2]) || 1; n[i] /= l; n[i + 1] /= l; n[i + 2] /= l; }
+  return n;
+}
+// ---- Joinery: slim pieces too fine to sculpt. Tubes, planks and panels, never quite true.
+export class Joiner {
+  constructor() { this.pos = []; this.nor = []; this.col = []; this.mat = []; this.idx = []; }
+  get n() { return this.pos.length / 3; }
+  put(p, n, c, m) { this.pos.push(...p); this.nor.push(...n); this.col.push(...c); this.mat.push(m); }
+  // A tube along points [x, y, z, radius]; sides 5 for rope, 8 for posts.
+  tube(path, mat, c, sides = 7, cap = true) {
+    let up = [0.1, 1, 0.05];
+    const base = this.n, N = path.length;
+    for (let i = 0; i < N; i++) {
+      const p = path[i], a = path[max(0, i - 1)], b = path[min(N - 1, i + 1)], t = unit([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+      let s = cross(t, up); if (len(...s) < 0.05) s = cross(t, [1, 0, 0.1]); s = unit(s); const u = cross(s, t); up = u;
+      for (let k = 0; k <= sides; k++) { const q = (k / sides) * 6.28318, x = Math.cos(q), y = Math.sin(q), n = [s[0] * x + u[0] * y, s[1] * x + u[1] * y, s[2] * x + u[2] * y]; this.put([p[0] + n[0] * p[3], p[1] + n[1] * p[3], p[2] + n[2] * p[3]], n, c, mat); }
+      if (i) for (let k = 0; k < sides; k++) { const o = base + (i - 1) * (sides + 1) + k, q = o + sides + 1; this.idx.push(o, o + 1, q, o + 1, q + 1, q); }
+    }
+    if (cap) for (const [i, s] of [[0, -1], [N - 1, 1]]) { const p = path[i], q = path[i ? i - 1 : 1], t = unit([p[0] - q[0], p[1] - q[1], p[2] - q[2]]), o = this.n; this.put(p.slice(0, 3), t, c, mat); for (let k = 0; k <= sides; k++) { const v = (base + i * (sides + 1) + k) * 3; this.put(this.pos.slice(v, v + 3), t, c, mat); if (k) s > 0 ? this.idx.push(o, o + k, o + k + 1) : this.idx.push(o, o + k + 1, o + k); } }
+    return this;
+  }
+  // A plank or block with softened edges: centre, half sizes, turn about y, x and z.
+  slab(x, y, z, hx, hy, hz, mat, c, { yaw = 0, pitch = 0, roll = 0, soft = 0.12 } = {}) {
+    const e = min(hx, hy, hz) * soft * 4, sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch), sr = Math.sin(roll), cr = Math.cos(roll);
+    const turn = ([a, b, q]) => { let t = a * cr - b * sr; b = a * sr + b * cr; a = t; t = b * cp - q * sp; q = b * sp + q * cp; b = t; return [a * cy + q * sy, b, -a * sy + q * cy]; };
+    const H = [hx, hy, hz];
+    for (let ax = 0; ax < 3; ax++) for (const s of [-1, 1]) {
+      const u = (ax + 1) % 3, v = (ax + 2) % 3, o = this.n, L = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+      for (const [inset, out] of [[1, 1], [0, 0]]) for (const [p, q] of L) {
+        const a = [0, 0, 0], n = [0, 0, 0];
+        a[ax] = s * (H[ax] - (out ? 0 : e * 0.5)); a[u] = p * (H[u] - (inset ? e : e * 0.5)); a[v] = q * (H[v] - (inset ? e : e * 0.5));
+        n[ax] = s; if (!inset) (n[u] = p * 0.6), (n[v] = q * 0.6);
+        const w = turn(a); this.put([x + w[0], y + w[1], z + w[2]], turn(unit(n)), c, mat);
+      }
+      const f = (a, b, d) => (s > 0 ? this.idx.push(o + a, o + b, o + d) : this.idx.push(o + a, o + d, o + b));
+      f(0, 1, 2); f(0, 2, 3);
+      for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; f(4 + i, 4 + j, j); f(4 + i, j, i); }
+    }
+    return this;
+  }
+}
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (a) => { const l = len(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+export function merge(...m) {
+  m = m.filter((q) => q && q.pos.length);
+  const out = { pos: [], nor: [], col: [], mat: [] }, idx = []; let o = 0;
+  for (const k in out) { out[k] = new Float32Array(m.reduce((a, q) => a + q[k].length, 0)); let at = 0; for (const q of m) out[k].set(q[k], at), (at += q[k].length); }
+  for (const q of m) { for (const i of q.idx) idx.push(i + o); o += q.pos.length / 3; }
+  return { ...out, idx: Uint32Array.from(idx) };
+}

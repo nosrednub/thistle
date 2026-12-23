@@ -1,806 +1,557 @@
 import * as THREE from "three";
 import { createBody, step, DT, TUNE } from "../shared/controller.js";
-import { makeWorld, newSeed, lodge, VERSION } from "../shared/world.js";
-import { within, KINDLE, LAMP_RANGE } from "../shared/room.js";
-import { Rabbit, coat } from "./rabbit.js";
-import { Stage, propObject, glowMap } from "./view.js";
+import { growWorld, newSeed, VERSION, REGIONS } from "../shared/world.js";
+import { within, lodge, DEN, ARM_RANGE, CHARMS } from "../shared/room.js";
+import { Rabbit, SPECIES, coat } from "./rabbit.js";
+import { Stage, propObject, CHARM } from "./view.js";
 import { Input } from "./input.js";
+import { Chart, Replay, whole } from "./map.js";
+import { Lessons } from "./lessons.js";
 import * as net from "./net.js";
 import * as sound from "./sound.js";
-import { Replay } from "./replay.js";
-import { HATS, hat, has, stats, earn, wear } from "./looks.js";
+import { HATS, hat, has, stats, earn, wear, become } from "./looks.js";
 
-const $ = (id) => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), damp = (r, dt) => 1 - Math.exp(-r * dt);
-const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const stage = new Stage($("c")), input = new Input($("c"));
-const params = new URLSearchParams(location.search);
+const $ = (id) => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), damp = (r, dt) => 1 - Math.exp(-r * dt), { hypot } = Math;
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), el = (tag, more = {}, ...kids) => { const e = Object.assign(document.createElement(tag), more); e.append(...kids); return e; };
+const stage = new Stage($("c")), input = new Input($("c")), params = new URLSearchParams(location.search);
 
-let link = null, world = null, room = null, myId = null, menuOpen = false;
-// What I am doing with my paws: the kind of thing I hold, and whether I am tucked away.
-let carry = null, tucked = false, free = false, acorns = 0, peek = 0, kindle = 0, lid = 1.4, nod = 0;
-let col = null, items = new Map(), flights = [], shakes = [];
+let link = null, world = null, room = null, myId = null, menuOpen = false, mapOpen = false, chart = null, lessons = null;
+// What I am doing with my paws, and what the referee says I have.
+let carry = null, tucked = false, free = false, peek = 0, lid = 1.4, nod = 0, mineNow = { charms: {}, slips: 0, slip: 0, frost: 0, acorns: 0, den: null };
+let col = null, items = new Map(), flights = [], shakes = [], rumours = [], birds = [], pin = null, taken = "";
 const locked = () => tucked && !carry, under = () => tucked && !!carry;
 let body = createBody({ x: 0, y: 0, z: 0 }), prev = { x: 0, y: 0, z: 0, yaw: 0 }, acc = 0, now = 0, sendIn = 0, playT = 0;
 let camYaw = 0, camPitch = 0.22, camDist = 4.3, pivot = new THREE.Vector3(), lastLook = 0, dip = 0, clockEnd = null, lastTick = 0;
-let photoIn = 0, trip = new THREE.Vector3(), quiet = 0, rise = 0, blocked = false, mine = null;
+let photoIn = 0, trip = new THREE.Vector3(), quiet = 0, rise = 0, blocked = false, mine = null, lungeT = 0, here = "", hereT = 0;
 const others = new Map(), snaps = [], marks = [];
-const me = () => room?.players.find((p) => p.id === myId);
+const me = () => room?.players.find((p) => p.id === myId), role = () => me()?.role, playing = () => ["hide", "seek", "tag"].includes(room?.phase);
 
-// ---- World and players ---------------------------------------------------------------
-function loadWorld(seed) {
-  if (world?.seed === String(seed)) return;
-  // The host has already grown this one for the referee. Nothing changes a world once it is made.
-  const made = link?.room?.world;
-  world = made?.seed === String(seed) ? made : makeWorld(seed);
-  stage.load(world);
-  photoIn = 2.5;
-  col = world.col.fork();
-  for (const q of items.values()) scrap(q.mesh);
-  items = new Map();
-  arrange(world.items);
+// ---- Growing worlds --------------------------------------------------------------------
+// Built a slice at a time, so the page never freezes, and shared with the referee when hosting.
+const grown = new Map(), breathe = () => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
+function grow(seed) {
+  seed = String(seed);
+  if (!grown.has(seed)) {
+    grown.set(seed, (async () => { const g = growWorld(seed); let t = performance.now(); for (;;) { const q = g.next(); if (q.done) return q.value; $("loading").querySelector("i").style.width = q.value * 100 + "%"; if (performance.now() - t > 12) await breathe(), (t = performance.now()); } })());
+    for (const k of grown.keys()) if (grown.size > 2 && k !== seed && k !== world?.seed) grown.delete(k);
+  }
+  return grown.get(seed);
 }
-// ---- Loose things ----------------------------------------------------------------------
-// Leaves and branches are made fresh for each world; boxes share one shape.
-function scrap(mesh) {
-  mesh.removeFromParent();
-  if (mesh.isGroup) mesh.traverse((m) => (m.geometry?.dispose(), m.material?.dispose()));
+async function loadWorld(seed) {
+  seed = String(seed);
+  if (world?.seed === seed) return;
+  $("loading").querySelector("h2").textContent = `Growing ${seed}`;
+  $("loading").hidden = false;
+  await new Promise((r) => setTimeout(r, 30));
+  const w = await grow(seed);
+  for (const q of items.values()) q.mesh.removeFromParent();
+  items = new Map(); flights = []; shakes = []; rumours = []; birds = []; pin = null; taken = "";
+  world = w; chart = null;
+  stage.load(w);
+  chart = new Chart(w);
+  layout([]);
+  photoIn = 3;
+  $("loading").hidden = true;
 }
+// ---- Loose things ------------------------------------------------------------------------
+function layout(changed) { col = world.col.fork(); arrange(world.items); arrange(changed); }
 function arrange(list) {
   for (const m of list) {
     let q = items.get(m.id);
-    if (!q) {
-      items.set(m.id, (q = { id: m.id, mesh: propObject(m.kind, world.mood), at: new THREE.Vector3(m.x || 0, m.y || 0, m.z || 0) }));
-      stage.scene.add(q.mesh);
-    }
+    if (!q) items.set(m.id, (q = { id: m.id, mesh: propObject(world.kit[m.kind][0]), at: new THREE.Vector3(m.x || 0, m.y || 0, m.z || 0) })), stage.scene.add(q.mesh);
     const back = q.gone && !m.gone;
-    Object.assign(q, { gone: false, flat: false }, m);
-    // It is set down from about where it was held.
-    if (back) q.at.set(q.x, q.y + 0.7, q.z);
-    lodge(col, q);
-    q.mesh.visible = !q.gone;
+    Object.assign(q, { gone: false, by: null }, m);
+    if (back) q.at.set(q.x, q.y + 0.7, q.z); // set down from about where it was held
+    lodge(world, col, q);
   }
 }
 function drawItems(dt) {
   for (const q of items.values()) {
-    if (q.gone) continue;
-    q.at.x = q.x; q.at.z = q.z;
-    q.at.y = q.at.y > q.y ? Math.max(q.y, q.at.y - 7 * dt) : q.y;
-    q.squash = (q.squash ?? 1) + ((q.flat ? 0.16 : 1) - (q.squash ?? 1)) * damp(9, dt);
-    q.mesh.position.copy(q.at);
-    q.mesh.rotation.y = q.yaw;
-    q.mesh.scale.set(1.55 - 0.55 * q.squash, q.squash, 1.55 - 0.55 * q.squash);
+    q.mesh.visible = !q.gone && Math.abs(q.x - body.x) < 150 && Math.abs(q.z - body.z) < 150;
+    if (!q.mesh.visible) continue;
+    q.at.x = q.x; q.at.z = q.z; q.at.y = q.at.y > q.y ? Math.max(q.y, q.at.y - 7 * dt) : q.y;
+    q.mesh.position.copy(q.at); q.mesh.rotation.y = q.yaw;
   }
 }
 // Held overhead, or worn. A worn box that moves lifts off its feet and gives itself away.
 function hold(o, kind, s, worn, dt) {
-  const speed = Math.hypot(s.vx || 0, s.vz || 0), go = worn && speed > 0.4;
+  const go = worn && hypot(s.vx || 0, s.vz || 0) > 0.4;
   o.lift = (o.lift || 0) + ((!kind ? 0 : worn ? (go ? 0.13 : 0) : 1.27) - (o.lift || 0)) * damp(worn ? 16 : 11, dt);
-  setProp(o, kind, { x: s.x, y: s.y + o.lift, z: s.z }, s.yaw);
+  if (o.kind !== kind) { o.prop?.removeFromParent(); o.prop = kind ? propObject(world.kit[kind][0]) : null; o.kind = kind; if (o.prop) stage.scene.add(o.prop); }
   if (!o.prop) return;
-  o.prop.rotation.z = go ? Math.sin(now * 13) * 0.05 : 0;
-  o.prop.rotation.x = s.pk ? -0.14 : 0;
+  o.prop.position.set(s.x, s.y + o.lift, s.z); o.prop.rotation.set(s.pk ? -0.14 : 0, s.yaw, go ? Math.sin(now * 13) * 0.05 : 0);
 }
-// ---- Worlds you have been to. Only the name is needed to grow one back; the picture is a
-// postcard to remember it by. ------------------------------------------------------------
+// ---- Islands you have been to. Only the name is needed to grow one back. ---------------------
 const KEEP = 24, WORLDS = `hs.worlds.${VERSION}`;
-const visited = () => {
-  try {
-    return JSON.parse(localStorage[WORLDS] || "[]");
-  } catch {
-    return [];
-  }
-};
+const visited = () => { try { return JSON.parse(localStorage[WORLDS] || "[]"); } catch { return []; } };
 function remember(photo) {
-  const old = visited(), was = old.find((q) => q.seed === world.seed), list = [{ seed: world.seed, theme: world.mood.name, land: world.land, photo: photo || was?.photo }, ...old.filter((q) => q !== was)].slice(0, KEEP);
-  try {
-    localStorage[WORLDS] = JSON.stringify(list);
-  } catch {}
+  const old = visited(), was = old.find((q) => q.seed === world.seed);
+  try { localStorage[WORLDS] = JSON.stringify([{ seed: world.seed, theme: world.mood.name, photo: photo || was?.photo }, ...old.filter((q) => q !== was)].slice(0, KEEP)); } catch {}
 }
-function showWorlds() {
-  const box = $("worlds"), host = room?.host === myId && ["lobby", "results"].includes(room.phase);
-  box.replaceChildren(...visited().map((q) => {
-    const b = document.createElement("button"), i = document.createElement("img"), n = document.createElement("b"), s = document.createElement("span");
-    i.src = q.photo || "data:,"; i.alt = "";
-    n.textContent = q.seed; s.textContent = q.theme;
-    b.append(i, n, s);
-    b.disabled = !host || q.seed === world.seed;
-    b.title = q.seed === world.seed ? "You are here" : `Go back to ${q.seed}`;
-    b.onclick = () => (settings(q.seed), closeMenu());
-    return b;
-  }));
-  $("worldbox").hidden = !box.children.length;
-}
-// Begin looking at something worth walking towards.
-function facing(s) {
-  const good = ["tower", "tree", "ruins", "owl", "grove", "house"], far = (q) => Math.abs(Math.hypot(q.x, q.z) - 19), to = world.sites.filter((q) => good.includes(q.kind)).sort((a, b) => far(a) - far(b))[0];
-  return to ? { ...s, yaw: Math.atan2(to.x - s.x, to.z - s.z) } : s;
-}
+// Begin by looking out over the lake and the mountains.
+const facing = (s) => ({ ...s, yaw: Math.atan2(world.lake.x - s.x, world.lake.z - s.z) });
 function spawnAt(s) {
-  body = createBody(s);
-  prev = { x: s.x, y: s.y, z: s.z, yaw: body.yaw };
-  camYaw = s.yaw;
-  camPitch = 0.3;
-  blocked = false;
-  pivot.set(s.x, s.y + 1.1, s.z);
+  body = createBody(s); prev = { x: s.x, y: s.y, z: s.z, yaw: body.yaw };
+  camYaw = s.yaw ?? camYaw; camPitch = 0.2; blocked = false; pivot.set(s.x, s.y + 1.1, s.z); snaps.length = 0; stage.fresh = true;
 }
 function avatar(p) {
   let o = others.get(p.id);
-  if (!o) {
-    o = { rabbit: new Rabbit(p.color), prop: null, steps: 0, tag: label(p.name) };
-    stage.scene.add(o.rabbit.root);
-    o.rabbit.root.add(o.tag);
-    others.set(p.id, o);
-  }
+  if (o && (o.rabbit.kind !== p.kind || o.rabbit.color !== p.color)) (o.rabbit.dispose(), others.delete(p.id), (o = null));
+  if (!o) { o = { rabbit: new Rabbit(p.color, p.kind), steps: 0, tag: label(p.name) }; stage.scene.add(o.rabbit.root); o.rabbit.root.add(o.tag); others.set(p.id, o); }
   return o;
 }
-function drop(o) {
-  o.rabbit.dispose();
-  o.prop?.removeFromParent();
+function dress() {
+  const p = me() || { color: 0, kind: stats().kind, look: stats().hat };
+  if (!mine || mine.kind !== p.kind || mine.color !== p.color) (mine?.dispose(), (mine = new Rabbit(p.color, p.kind)), stage.scene.add(mine.root));
+  mine.wear(p.look, hat);
 }
+const drop = (o) => (o.rabbit.dispose(), o.prop?.removeFromParent());
 function label(text) {
-  const c = document.createElement("canvas"), g = c.getContext("2d");
-  (c.width = 256), (c.height = 56);
-  g.font = "600 34px system-ui"; g.textAlign = "center"; g.lineWidth = 7; g.strokeStyle = "#10202499"; g.fillStyle = "#fff";
-  g.strokeText(text, 128, 38); g.fillText(text, 128, 38);
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthWrite: false }));
-  s.scale.set(1.3, 0.285, 1);
-  s.position.y = 1.78;
-  return s;
-}
-function setProp(holder, kind, at, yaw) {
-  if (holder.kind !== kind) {
-    if (holder.prop) scrap(holder.prop);
-    holder.prop = kind ? propObject(kind, world.mood) : null;
-    holder.kind = kind;
-    if (holder.prop) stage.scene.add(holder.prop);
-  }
-  if (holder.prop) (holder.prop.position.set(at.x, at.y, at.z), (holder.prop.rotation.y = yaw));
+  const c = el("canvas", { width: 256, height: 56 }), g = c.getContext("2d");
+  g.font = "600 34px system-ui"; g.textAlign = "center"; g.lineWidth = 7; g.strokeStyle = "#10202499"; g.fillStyle = "#fff"; g.strokeText(text, 128, 38); g.fillText(text, 128, 38);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthWrite: false })); s.scale.set(1.3, 0.285, 1); s.position.y = 1.78; return s;
 }
 const self = { prop: null, kind: null }, replay = new Replay($("replay"));
+const round = (paint) => { const c = el("canvas", { width: 128, height: 128 }); paint(c.getContext("2d")); return new THREE.CanvasTexture(c); };
+const ringMap = round((g) => { g.strokeStyle = "#fff"; g.lineWidth = 9; g.beginPath(); g.arc(64, 64, 54, 0, 7); g.stroke(); }), glow = round((g) => { const f = g.createRadialGradient(64, 64, 0, 64, 64, 64); f.addColorStop(0, "#ffff"); f.addColorStop(0.25, "#fff8"); f.addColorStop(1, "#fff0"); g.fillStyle = f; g.fillRect(0, 0, 128, 128); });
+function mark(at, color, time = 3.5) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringMap, color, transparent: true, depthTest: false, fog: false })); s.position.set(at.x, at.y + 0.8, at.z); stage.scene.add(s); marks.push({ s, t: 0, time }); }
+// Soft standing light: the Tag ring, the edge of a den, and the beam over a map marker.
+const wall = (color, h) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, h, 72, 1, true).translate(0, h / 2, 0), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { c: { value: new THREE.Color(color) }, a: { value: 0.5 }, h: { value: h } }, vertexShader: "varying float y; void main() { y = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }", fragmentShader: "varying float y; uniform vec3 c; uniform float a, h; void main() { float k = clamp(1. - y / h, 0., 1.); gl_FragColor = vec4(c, a * k * k); }" })); m.visible = false; m.frustumCulled = false; stage.scene.add(m); return m; };
+const fence = wall("#ffb84a", 34), denWall = wall("#7fe6d2", 5), beam = wall("#ff8a5c", 170);
 
-const ringMap = (() => {
-  const c = document.createElement("canvas"), g = c.getContext("2d");
-  c.width = c.height = 128;
-  g.strokeStyle = "#fff"; g.lineWidth = 9;
-  g.beginPath(); g.arc(64, 64, 54, 0, 7); g.stroke();
-  return new THREE.CanvasTexture(c);
-})();
-function mark(at, color, time = 3.5) {
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringMap, color, transparent: true, depthTest: false }));
-  s.position.set(at.x, at.y + 0.8, at.z);
-  stage.scene.add(s);
-  marks.push({ s, t: 0, time });
+// ---- Messages ------------------------------------------------------------------------------
+// While an island is growing, whatever else arrives waits its turn.
+let busy = false, waiting = [];
+async function onMessage(m) {
+  if (!m || (busy && waiting.push(m))) return;
+  if (m.type === "welcome" || m.type === "world") {
+    busy = true;
+    if (m.type === "welcome") myId = m.id; else closeMap();
+    await loadWorld(m.seed);
+    if (link || m.type === "welcome") handle(m);
+    busy = false;
+    const list = waiting; waiting = [];
+    for (const q of list) onMessage(q);
+  } else handle(m);
 }
-
-// ---- Messages ------------------------------------------------------------------------
-function onMessage(m) {
-  if (!m) return;
+function handle(m) {
   if (m.type === "full" || m.type === "stale") return leave(m.type === "full" ? "That room already has eight players." : "The host is running a different version. Both of you should reload.");
-  if (m.type === "welcome") {
-    myId = m.id;
-    loadWorld(m.seed);
-    spawnAt(facing(m.spawn));
-  } else if (m.type === "world") {
-    loadWorld(m.seed);
-    snaps.length = 0;
-    spawnAt(facing(world.spawns[me()?.color % 8 || 0]));
-    toast(world.twist ? `${world.mood.name}. ${TWISTS[world.twist]}` : `${world.mood.name}. A new world to learn.`, 4);
-  } else if (m.type === "room") {
-    const was = me()?.role;
-    room = m;
-    clockEnd = m.left === null ? null : now + m.left;
-    const p = me();
-    if (p && !mine) stage.scene.add((mine = new Rabbit(p.color)).root);
-    if (p) mine.wear(p.look, hat);
-    lanterns();
-    if (was === "hider" && p?.role === "seeker" && m.phase === "seek") toast("Found! Now you are seeking too.");
+  if (m.type === "welcome") { spawnAt(facing(m.spawn)); reply = true; }
+  else if (m.type === "world") { remember(); spawnAt(facing(world.spawns[(me()?.color || 0) % 8])); link?.send({ type: "ready" }); toast(`${world.mood.name} on ${world.seed}`, 4); }
+  else if (m.type === "room") {
+    const was = role(), old = room?.phase; room = m; clockEnd = m.left === null ? null : now + m.left;
+    if (reply) (reply = false), link?.send({ type: "ready" });
+    dress();
+    if (was === "hider" && role() === "seeker" && m.phase === "seek") toast("Found! Now you are seeking too.");
+    if (m.phase === "load") $("loading").hidden = false;
+    else if (old === "load") $("loading").hidden = true;
+    if (m.phase !== "seek") rumours = [];
     for (const [id, o] of others) if (!m.players.some((q) => q.id === id)) (drop(o), others.delete(id));
     refresh();
   } else if (m.type === "start") {
-    spawnAt(facing(m.spawns[myId]));
-    snaps.length = 0;
-    stage.extra = [];
-    stage.wipe();
-    replay.clear();
-    stage.world?.userData.motes.forEach((q) => (q.visible = true));
-    closeMenu();
-  } else if (m.type === "items") arrange(m.items);
+    spawnAt(facing(m.spawns[myId])); stage.wipe(); replay.clear(); birds = []; rumours = []; wisp.heat = 0; wisp.led = 0; closeMap(); closeMenu();
+    const r = m.mode === "tag" ? null : role();
+    setTimeout(() => { if (room.phase === "tag") toast(role() === "it" ? "You are it! Catch somebody." : "Run! Stay out of reach.", 4); else if (room.phase === "hide" && !lessons) toast(role() === "hider" ? "Go! Find somewhere nobody would think to look." : room.players.some((p) => p.bot) ? "Three critters are hidden out there." : "They are off to hide. Get to know the land until time is up.", 5); }, 100);
+  } else if (m.type === "place") (spawnAt(facing(m)), closeMap());
+  else if (m.type === "items") m.all ? layout(m.items) : arrange(m.items);
+  else if (m.type === "charms") { [...m.on].forEach((c, i) => c !== taken[i] && stage.world.userData.charm(i, c === "0")); taken = m.on; }
+  else if (m.type === "rumours") { if (role() === "seeker" && m.list.some((q) => { const o = rumours.find((r) => r.id === q.id); return !o || o.r !== q.r; }) && rumours.length) toast("The rumour closes in. Check your map.", 2.6), sound.play("page"); rumours = m.list; }
   else if (m.type === "prints") m.p.forEach((q) => stage.print(...q));
-  else if (m.type === "replay") replay.add(m, world);
+  else if (m.type === "replay") replay.add(m);
   else if (m.type === "you") {
     if (carry !== m.kind) sound.play(m.kind ? "lift" : "set");
-    if (m.tucked && !tucked) free = false;
-    if (m.tucked && !tucked) sound.play(m.kind === "leaves" || m.kind === "bough" ? "rustle" : "grab");
-    (carry = m.kind), (tucked = m.tucked), (acorns = m.acorns);
-    if (tucked) {
-      if (body.mode !== "climb") (body.mode = "ground"), (body.h = 0.72);
-      if (!carry) (body.vx = body.vy = body.vz = 0), Object.assign(body, { x: m.x, y: m.y, z: m.z }), Object.assign(prev, { x: m.x, y: m.y, z: m.z });
-    }
-  } else if (m.type === "snap") {
-    snaps.push(m);
-    if (snaps.length > 40) snaps.shift();
-    if (Math.abs(m.t - 0.12 - playT) > 0.5) playT = m.t - 0.12;
-  } else if (m.type === "event") onEvent(m);
-  else if (m.type === "results") {
-    results(m);
-    $("results").hidden = false;
-    toast(m.why);
-    setTimeout(() => room?.phase === "results" && openMenu(), 2200);
-  }
+    if (m.tucked && !tucked) (free = false), sound.play("grab");
+    (carry = m.kind), (tucked = m.tucked); mineNow = { ...m, slip: m.slip ? now + m.slip : 0, frost: m.frost ? now + m.frost : 0 };
+    if (tucked) { if (body.mode !== "climb") (body.mode = "ground"), (body.h = 0.72); if (!carry) (body.vx = body.vy = body.vz = 0), Object.assign(body, { x: m.x, y: m.y, z: m.z }), Object.assign(prev, { x: m.x, y: m.y, z: m.z }); }
+  } else if (m.type === "snap") { snaps.push(m); if (snaps.length > 40) snaps.shift(); if (Math.abs(m.t - 0.12 - playT) > 0.5) playT = m.t - 0.12; }
+  else if (m.type === "event") onEvent(m);
+  else if (m.type === "results") { results(m); toast(m.why, 4); sound.play("found"); setTimeout(() => room?.phase === "results" && (closeMap(), openMenu("game")), 2600); }
 }
+let reply = false;
+const WARM = ["Cold", "Cool", "Mild", "Warm", "Hot", "Very hot", "Burning"], HEAT = ["#6fb8ff", "#8fd0e8", "#d8e0a0", "#ffd36a", "#ff9e48", "#ff6a45", "#ff3b4e"];
 function onEvent(e) {
-  const role = me()?.role;
-  if (e.kind === "release") (toast(role === "seeker" ? (room.goal ? "Stop them lighting the lanterns. Watch for prints and shaking bushes." : "Follow your wisp. It warms as you get close.") : `The seeker is loose. Light ${room.goal} lanterns.`, 4.5), sound.play("release"));
-  else if (e.kind === "found") (toast(e.id === myId ? "You were found" : `${e.name} was found`), sound.play("found"), mark(e, "#ffd257"), e.by === myId && earned({ found: 1 }));
-  else if (e.kind === "noise") {
-    sound.play(e.of === "acorn" ? "acorn" : "rustle", e, 1, 46);
-    if (e.of === "acorn") stage.puff(e, 5, { size: 0.14 });
-    // A thrown acorn and a careless elbow look the same from here.
-    const b = world.bushes.find((q) => Math.hypot(q.x - e.x, q.z - e.z) < q.r + 0.5 && Math.abs(q.y - e.y) < 1.5) || e;
-    shakes.push({ x: b.x, y: b.y, z: b.z, vx: 7, vz: 0, till: now + 0.9 });
-    stage.puff(b, 7, { color: world.mood.leaf[0], up: 1.8, size: 0.13, y: 0.6, fade: 0.9 });
-    if (role === "seeker") mark(e, "#fff3cf", 1.8);
-  } else if (e.kind === "throw") {
-    const q = new THREE.Mesh(acornG, acornM);
-    stage.scene.add(q);
-    flights.push({ q, from: e.from, to: e.to, T: Math.max(0.05, e.time), t: 0 });
-    sound.play("throw", e.from);
-  } else if (e.kind === "smoke") {
-    sound.play("smoke", e);
-    stage.cloud(e, e.time);
-    const q = stage.world.userData.caps[e.i];
-    q.visible = false;
-    setTimeout(() => (q.visible = true), 25000);
-  } else if (e.kind === "lit") {
-    sound.play("lit");
-    mark({ x: e.x, y: e.y + 0.6, z: e.z }, "#ffc94a", 5);
-    toast(e.by === myId ? `Lit! ${e.n} of ${e.goal}` : role === "seeker" ? `A lantern is lit! ${e.n} of ${e.goal}` : `Another lantern! ${e.n} of ${e.goal}`, 3);
-    if (e.by === myId) earned({ lit: 1 });
-  } else if (e.kind === "noroom") (toast("No room to put it down here", 1.6), sound.play("no"));
-  else if (e.kind === "mote") gotMote(e);
+  const r = role(), near = hypot(e.x - body.x, e.z - body.z) < 5;
+  if (e.kind === "release") { const solo = room.players.some((p) => p.bot); toast(r === "seeker" ? (solo ? "Follow your wisp. It warms as you get close." : "Seek! Your wisp warms as you get close. Your map has a rumour.") : `The seekers are coming. This is your den. Stay within ${DEN} metres of it.`, 5.5); sound.play("release"); if (r === "seeker") mineNow.slips = 0; }
+  else if (e.kind === "found") (toast(e.id === myId ? "You were found" : `${e.name} was found`), sound.play("found"), mark(e, "#ffd257", 6), e.by === myId && earned({ found: 1 }));
+  else if (e.kind === "tagged") (toast(e.id === myId ? "You are it!" : e.by === myId ? `Tagged ${e.name}!` : `${e.name} is it`, 2), sound.play("tagged"), stage.puff(e, 16, { color: 0xffd68a, up: 2, size: 0.2, y: 0.8 }));
+  else if (e.kind === "birds") { stage.flock(e); sound.play("birds", e, 1, 420); birds.push({ x: e.x, z: e.z, till: now + 25 }); if (r === "hider" && near) toast("You broke cover. The birds told everyone where.", 4); else (mark(e, "#ffffff", 9), toast("Birds! Somebody broke cover.", 3.5)); }
+  else if (e.kind === "slip") (toast(`${e.name} has slipped away. The rumour is lost.`, 4), sound.play("slip"));
+  else if (e.kind === "settled") toast("This is your new den", 3);
+  else if (e.kind === "charm") { const [a, b] = CHARMS[e.of]; toast(`${r === "seeker" ? b : a}! Press ${1 + Object.keys(CHARMS).indexOf(e.of)} to use it.`, 3.5); sound.play("charm"); stage.puff(body, 20, { color: CHARM[e.of], up: 1.8, out: 1.6, size: 0.2, fall: 0, life: 1, y: 0.6, fade: 0.9 }); earned({ charms: 1 }); }
+  else if (e.kind === "used") used(e);
+  else if (e.kind === "alone") toast("Tag needs at least two players. Open a room and send a friend the link.", 4);
+  else if (e.kind === "noise") { sound.play(e.of === "acorn" ? "acorn" : "rustle", e, 1, 60); stage.puff(e, 7, { color: 0x7f9a4a, up: 1.8, size: 0.13, y: 0.5, fade: 0.9 }); shakes.push({ x: e.x, y: e.y, z: e.z, vx: 7, vz: 0, till: now + 0.9 }); if (r === "seeker") mark(e, "#fff3cf", 1.8); }
+  else if (e.kind === "throw") { const q = new THREE.Mesh(acornG, acornM); stage.scene.add(q); flights.push({ q, from: e.from, to: e.to, T: Math.max(0.05, e.time), t: 0 }); sound.play("throw", e.from); }
+  else if (e.kind === "noroom") (toast("No room to put it down here", 1.6), sound.play("no"));
   else if (e.kind === "sense") {
-    if (wisp.heat !== e.heat) (sound.play("sense"), toast(["Cold", "Warm", "Hot", "Very close"][e.heat] + (e.high === 1 ? ", above you" : e.high === -1 ? ", below you" : ""), 2));
-    wisp.heat = e.heat;
-    wisp.pulse = 1;
+    if (e.heat !== wisp.heat || (e.heat === -1) !== wisp.dim) { if (wisp.ever) sound.play(e.heat > wisp.heat ? "warmer" : "colder", null, Math.max(0, e.heat)); if (e.heat === -1) toast("Your wisp has gone dim. Somebody is under frost.", 3); }
+    wisp.dim = e.heat === -1; wisp.heat = e.heat; wisp.trend = e.trend; wisp.high = e.high; wisp.pulse = 1; wisp.ever = true;
   }
 }
-
+function used(e) {
+  sound.play(e.of === "feather" ? "slip" : "charm");
+  if (e.seeker) {
+    if (e.of === "frost") toast("Ember: the rumour closes in", 3);
+    else if (e.of === "echo") (wisp.way = e.way), (wisp.led = now + 9), toast("Owl: your wisp points the way", 3);
+    else { body.mode = "glide"; body.vy = 26; body.rope = null; tucked = false; toast("Gust! Hold Space to glide.", 3); stage.puff(body, 30, { color: 0xe6fbff, up: 6, out: 2, size: 0.4 }); }
+  } else toast({ frost: "Frost: no wisp can feel you for a while", echo: "Echo: they will feel you somewhere far away", feather: "Feather: you can slip away once more" }[e.of], 3.5);
+}
 const acornG = new THREE.SphereGeometry(0.075, 8, 6).scale(1, 1.3, 1), acornM = new THREE.MeshStandardMaterial({ color: "#8a5a2c", roughness: 0.6 });
-const TWISTS = { Fog: "Thick fog today. Nobody can see far.", "Full pockets": "Everyone starts with six acorns.", "Leaf fall": "Leaves are piled up everywhere." };
-// ---- Lanterns ----------------------------------------------------------------------------
-const pins = Array.from({ length: 8 }, () => {
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap(), color: "#ffc24a", transparent: true, depthTest: false, depthWrite: false }));
-  s.visible = false;
-  stage.scene.add(s);
-  return s;
-});
-function lanterns() {
-  const all = stage.world?.userData.lanterns || [];
-  all.forEach((q) => (q.visible = false));
-  stage.extra = [];
-  for (const [i, on] of room.lamps) {
-    const l = world.lanterns[i];
-    all[i].visible = true;
-    all[i].userData.set(!!on);
-    if (on) stage.extra.push({ x: l.x + 0.55, y: l.y + 1.4, z: l.z, c: 0xffb347, power: 1.7 });
-  }
-}
-// Only those who have to light them are shown where they are.
-function tend(dt) {
-  const p = me(), show = p?.role === "hider" && ["hide", "seek"].includes(room.phase), open = room.lamps.filter(([, on]) => !on).map(([i]) => world.lanterns[i]);
-  pins.forEach((s, i) => {
-    const l = show && open[i];
-    s.visible = !!l;
-    if (!l) return;
-    s.position.set(l.x + 0.55, l.y + 1.35, l.z);
-    const d = s.position.distanceTo(stage.cam.position);
-    s.scale.setScalar(d * 0.034 * (1 + 0.12 * Math.sin(now * 3 + i)));
-    s.material.opacity = clamp((d - 3) / 6, 0, 0.85);
-  });
-  const by = show && room.phase === "seek" && !tucked && open.find((l) => Math.hypot(l.x - body.x, l.y - body.y, l.z - body.z) < LAMP_RANGE);
-  const was = kindle;
-  kindle = by ? Math.min(KINDLE, kindle + dt) : 0;
-  if (by && Math.floor(was * 5) !== Math.floor(kindle * 5)) (sound.play("kindle"), stage.puff({ x: by.x + 0.55, y: by.y, z: by.z }, 2, { color: 0xffc45a, up: 1.1, out: 0.4, size: 0.12, y: 1.3, fade: 1, fall: -0.02 }));
-  $("kindle").style.opacity = by ? 1 : 0;
-  $("kindle").lastChild.firstChild.style.width = (kindle / KINDLE) * 100 + "%";
-}
-function earned(more) {
-  const got = earn(more);
-  if (got.length) setTimeout(() => toast(`New hat: ${got.join(", ")}. Find it in the menu.`, 4), 1800);
-}
-// ---- After a round -----------------------------------------------------------------------
-const clockText = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
+function earned(more) { const got = earn(more); if (got.length) setTimeout(() => toast(`New hat: ${got.join(", ")}. Find it in the menu.`, 4), 2600); }
+// ---- After a round ---------------------------------------------------------------------------
+const clockText = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 function results(m) {
-  const box = $("results"), line = (text, tag = "div") => box.append(Object.assign(document.createElement(tag), { textContent: text })), p = m.players.find((q) => q.id === myId), solo = m.players.some((q) => q.id === "bot0");
-  box.innerHTML = "";
-  line(m.why, "h2");
-  const won = solo && !m.players.some((q) => q.role === "hider");
+  const box = $("results"), line = (text, tag = "div") => box.append(el(tag, { textContent: text })), solo = m.players.some((q) => q.where), p = m.players.find((q) => q.id === myId);
+  box.innerHTML = ""; line(m.why, "h3");
+  const won = solo && !m.players.some((q) => q.role === "hider"); let daily = 0;
   if (won) line(`You found all three in ${clockText(m.took)}.`);
-  if (!solo) for (const q of m.players) if (q.role === "hider" || q.foundBy) line(`${q.name}: ${q.foundBy ? `found by ${q.foundBy} after ${q.lasted} s` : "never found"}${q.lit ? `, lit ${q.lit}` : ""}${q.near ? `, ${q.near} near ${q.near > 1 ? "misses" : "miss"}` : ""}`);
-  let daily = 0;
+  if (m.tag) for (const q of [...m.players].sort((a, b) => a.it - b.it)) line(`${q.name}: it for ${q.it} s`);
+  else for (const q of m.players) if (q.role === "hider" || q.foundBy) line(`${q.name}${q.where ? ` (${q.where})` : ""}: ${q.foundBy ? `found ${solo ? "" : `by ${q.foundBy} `}after ${clockText(q.lasted)}` : "never found"}${q.near ? `, ${q.near} near ${q.near > 1 ? "misses" : "miss"}` : ""}`);
   if (m.daily && won) {
-    const key = `hs.daily.${m.seed}`, old = +localStorage[key] || 0, best = old ? Math.min(old, m.took) : m.took;
-    daily = old ? 0 : 1;
-    localStorage[key] = best;
-    line(old && best === old ? `Your best today is ${clockText(old)}.` : old ? "That is your best today!" : "That is your time to beat. Everyone gets this same world today.");
-    const b = document.createElement("button");
-    b.textContent = "Copy your time to share";
-    b.onclick = async () => {
-      const text = `Hide & Seekers, ${m.seed.slice(4)}: found all three rabbits in ${clockText(best)}. ${location.origin}${location.pathname}?daily`;
-      try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = text; }
-    };
-    box.append(b);
+    const key = `hs.daily.${m.seed}`, old = +localStorage[key] || 0, best = old ? Math.min(old, m.took) : m.took; daily = old ? 0 : 1; localStorage[key] = best;
+    line(old && best === old ? `Your best today is ${clockText(old)}.` : old ? "That is your best today!" : "That is your time to beat. Everyone gets this island today.");
+    const b = el("button", { textContent: "Copy your time to share" }); b.style.justifySelf = "start";
+    b.onclick = async () => { const text = `Hide & Seekers, ${m.seed.slice(4)}: found all three in ${clockText(best)}. ${location.origin}${location.pathname}?daily`; try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = text; } }; box.append(b);
   }
+  if (!solo) line("You are free to roam. Go and see where everyone hid.");
   earned({ rounds: 1, won: m.side === "hiders" && p?.role === "hider" ? 1 : 0, daily });
 }
-function hats() {
-  const now_ = stats();
-  $("hats").replaceChildren(...HATS.map((h, i) => {
-    const b = document.createElement("button"), ok = has(i, now_);
-    b.type = "button";
-    b.textContent = h.name;
-    b.disabled = !ok;
-    b.title = ok ? h.name : `${h.how} (${now_[h.of]} of ${h.need})`;
-    if (!ok) b.append(Object.assign(document.createElement("small"), { textContent: b.title }));
-    b.setAttribute("aria-pressed", now_.hat === i);
-    b.onclick = () => (wear(i), link?.send({ type: "look", look: i }), hats());
-    return b;
-  }));
-}
 
-// ---- Interface -----------------------------------------------------------------------
-let toastOff = 0;
-function toast(text, time = 2.6) {
-  $("toast").textContent = text;
-  $("toast").style.opacity = 1;
-  toastOff = now + time;
+// ---- Interface ---------------------------------------------------------------------------------
+let toastOff = 0, tab = "game";
+function toast(text, time = 2.6) { $("toast").textContent = text; $("toast").style.opacity = 1; toastOff = now + time; }
+function openMenu(to) { if (!link) return; closeMap(); menuOpen = true; input.active = false; input.down.clear(); document.exitPointerLock?.(); $("menu").hidden = false; show(to || tab); }
+function closeMenu() { menuOpen = false; $("menu").hidden = true; input.active = !!link; if (link && !mapOpen) (input.lock(), $("c").focus()); }
+function show(to) { tab = to; for (const b of $("menu").querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", b.dataset.tab === to); for (const s of $("menu").querySelectorAll("[data-page]")) s.hidden = s.dataset.page !== to; refresh(); }
+$("menu").querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => show(b.dataset.tab)));
+const pressed = (b, on) => (b.setAttribute("aria-pressed", !!on), b);
+function wardrobe() {
+  const s = stats();
+  $("kinds").replaceChildren(...SPECIES.map((q, i) => { const b = pressed(el("button", { textContent: q.name }), s.kind === i); b.onclick = () => pick(i); return b; }));
+  $("hats").replaceChildren(...HATS.map((h, i) => { const ok = has(i, s), b = pressed(el("button", { textContent: h.name, disabled: !ok }), s.hat === i); if (!ok) b.append(el("small", { textContent: `${h.how} (${s[h.of]} of ${h.need})` })); b.onclick = () => (wear(i), look()); return b; }));
+  $("kind").textContent = SPECIES[s.kind].name;
 }
-function openMenu() {
-  if (!link) return;
-  menuOpen = true;
-  input.active = false;
-  input.down.clear();
-  document.exitPointerLock?.();
-  $("menu").hidden = false;
-  refresh();
-}
-function closeMenu() {
-  menuOpen = false;
-  $("menu").hidden = true;
-  input.active = !!link;
-  if (link) (input.lock(), $("c").focus());
+const look = () => (link ? link.send({ type: "look", look: stats().hat, kind: stats().kind }) : dress(), wardrobe());
+const pick = (i) => (become((i + SPECIES.length) % SPECIES.length), look());
+function worlds() {
+  const can = idleHost();
+  $("worldnote").textContent = can ? "Every round grows a new island. Type any name to visit it, or go back to one you have been to." : "Only the host can change island, between rounds.";
+  $("newrow").hidden = !can;
+  $("worlds").replaceChildren(...visited().map((q) => { const b = el("button", { disabled: !can || q.seed === world.seed, title: q.seed === world.seed ? "You are here" : `Go back to ${q.seed}` }, el("img", { src: q.photo || "data:,", alt: "" }), el("b", { textContent: q.seed }), el("span", { textContent: q.seed === world.seed ? "You are here" : q.theme })); b.onclick = () => (settings(q.seed), closeMenu()); return b; }));
 }
 function refresh() {
   if (!room) return;
-  const amHost = room.host === myId, idle = room.phase === "lobby" || room.phase === "results";
-  $("hostbox").style.display = amHost && idle ? "grid" : "none";
-  $("waiting").hidden = amHost || !idle;
-  $("end").hidden = !amHost || idle;
-  $("stay").checked = !!room.settings.stay;
-  if (menuOpen) showWorlds(), hats();
-  $("results").hidden = $("replaybox").hidden = room.phase !== "results";
-  if (document.activeElement !== $("seed")) $("seed").value = room.settings.seed;
-  $("hidet").value = room.settings.hide;
-  $("seekt").value = room.settings.seek;
-  $("invite").hidden = !link?.code;
-  if (link?.code) ($("roomcode").textContent = link.code), ($("link").value = `${location.origin}${location.pathname}?room=${link.code}`);
-  $("who").innerHTML = "";
-  for (const p of room.players) {
-    const d = document.createElement("div"), i = document.createElement("i"), role = { seeker: "seeking", hider: p.ready ? "settled" : "hiding", found: "found", free: "" }[p.role];
-    i.style.background = coat(p.color).scarf;
-    d.append(i, `${p.name}${p.id === myId ? " (you)" : ""}${role ? ", " + role : ""}${p.score ? ` · ${p.score}` : ""}`);
-    $("who").append(d);
-  }
-}
-let hudKey = "";
-function hud(dt) {
-  const p = me();
-  if (!p) return;
-  const left = clockEnd === null ? null : Math.max(0, clockEnd - now), mmss = left === null ? "" : `${Math.floor(Math.ceil(left) / 60)}:${String(Math.ceil(left) % 60).padStart(2, "0")}`;
-  const lit = room.lamps.filter((l) => l[1]).length, hiding = room.players.filter((q) => q.role === "hider").length, tally = room.goal ? `${lit} of ${room.goal} lanterns lit` : "";
-  $("clock").firstChild.textContent = room.phase === "lobby" ? room.settings.seed : mmss || "No limit";
-  $("clock").lastChild.textContent = { lobby: room.host === myId ? world.mood.name + (world.twist ? `, ${world.twist.toLowerCase()}` : "") : "Waiting for the host to start", hide: p.role === "seeker" ? "They are hiding" : p.ready ? "Settled. Waiting for the others" : "Hide, or creep towards a lantern", seek: p.role === "seeker" ? `${hiding} still hidden${tally && ". " + tally}` : tally, results: "A new world is next" }[room.phase];
-  if (left !== null && left < 5.05 && left > 0 && Math.ceil(left) !== lastTick && room.phase !== "results") (lastTick = Math.ceil(left)), sound.play("tick");
-  const blind = p.role === "seeker" && room.phase === "hide";
-  $("blind").hidden = !blind;
-  if (blind) $("blind").children[1].textContent = Math.ceil(left ?? 0);
-  $("stamina").style.opacity = body.stamina < 0.995 && !tucked ? 1 : 0;
-  $("stamina").firstChild.style.width = body.stamina * 100 + "%";
-  $("stamina").className = "hud" + (body.tired ? " tired" : "");
-  // Only what you can do this moment. Everything else is automatic.
-  const keys = [], act = actionNow(p), pad = input.pad;
-  if (act) keys.push([pad ? "X" : "E", act.say]);
-  const use = useNow(p);
-  if (use) keys.push([pad ? "Y" : "Click", use.say]);
-  if (tucked) keys.push([pad ? "A" : "Space", "Hold to peek"]);
-  else if (body.leaf && body.mode === "air") keys.push([pad ? "A" : "Space", "Hold to glide"]);
-  else if (body.mode === "climb") keys.push([pad ? "A" : "Space", "Leap"]);
-  if (idleHost()) keys.push([pad ? "View" : "Enter", room.phase === "results" ? "Next world" : "Start a round"]);
-  const k = JSON.stringify(keys);
-  if (k !== hudKey) (hudKey = k), ($("keys").innerHTML = keys.map(([a, b, off]) => `<span class="${off ? "off" : ""}"><kbd>${a}</kbd>${b}</span>`).join(""));
-  if (toastOff && now > toastOff) ($("toast").style.opacity = 0), (toastOff = 0);
-}
-
-// ---- Frame ---------------------------------------------------------------------------
-const lerpBody = (a, b, k) => ({ ...b, x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k, yaw: a.yaw + wrap(b.yaw - a.yaw) * k });
-function simulate(dt) {
-  const p = me(), frozen = menuOpen || (p?.role === "seeker" && room.phase === "hide");
-  const s = Math.sin(camYaw), c = Math.cos(camYaw), f = frozen ? 0 : input.f, r = frozen ? 0 : input.r;
-  acc = Math.min(acc + dt, 0.1);
-  // Curled up, any step gets you up again, once you have let go of the keys you arrived with.
-  if (tucked && !carry) {
-    if (!f && !r) free = true;
-    else if (free) (link.send({ type: "untuck" }), (tucked = false), (free = false));
-  }
-  peek += ((tucked && !frozen && input.is("jump") ? 1 : 0) - peek) * damp(12, dt);
-  if (peek < 0.01) peek = 0;
-  let jump = !frozen && input.hit("jump") && !tucked;
-  const T = under() ? { ...TUNE, crouch: 1.9 } : carry ? { ...TUNE, run: 4.7, sprint: 6.6, jump: 7.8 } : p?.role === "seeker" ? { ...TUNE, sprint: TUNE.sprint * 1.04 } : TUNE, still = peek > 0.3;
-  const heard = [];
-  while (acc >= DT) {
-    acc -= DT;
-    prev = { x: body.x, y: body.y, z: body.z, yaw: body.yaw };
-    if (locked()) continue;
-    step(body, { x: still ? 0 : s * f - c * r, z: still ? 0 : c * f + s * r, f, r, crouch: under(), jump: !frozen && !tucked && input.is("jump"), jumpPressed: jump }, DT, { ...world.env, col }, T);
-    heard.push(...body.events);
-    jump = false;
-  }
-  // A press that lands between fixed steps must not be lost.
-  if (jump) input.hits.add("jump");
-  for (const e of new Set(heard)) {
-    if (e === "slick") {
-      if (now > (simulate.slick || 0)) (sound.play("slick"), toast("Too smooth to climb. Look for ivy, wood or rock.", 1.6), (simulate.slick = now + 6));
-      continue;
-    }
-    if (e === "land") (dip = clamp(body.impact * 0.014, 0, 0.3)), sound.play("land", null, clamp(body.impact / 22, 0.1, 1)), stage.puff(body, Math.round(clamp(body.impact, 3, 16)), { size: 0.26 + body.impact * 0.012 });
-    else sound.play(e);
-    if (e === "leaf") toast("A glider leaf! Hold Space in the air.", 3);
-    if (e === "splash") stage.puff({ ...body, y: world.waterY }, 22, { color: 0xd8f4ff, up: 3.4, out: 1.7, size: 0.2, fall: 1.1, fade: 0.8 });
-    if (e === "bounce" || e === "jump" || e === "slide") stage.puff(body, e === "jump" ? 4 : 10, { size: 0.24 });
-  }
-  if (body.y < -12) spawnAt(world.spawns[0]);
+  const host = room.host === myId, idle = idleHost(), s = room.settings, humans = room.players.filter((p) => !p.bot).length;
+  $("where").textContent = s.seed;
+  $("hostbox").style.display = idle ? "grid" : "none"; $("waiting").hidden = idle; $("waiting").textContent = ["lobby", "results"].includes(room.phase) ? "The host starts the round. Explore while you wait." : room.phase === "load" ? "Growing the next island." : s.mode === "tag" ? "Tag is under way. Stay inside the ring, and spend as little time as you can being it." : role() === "hider" ? "You are hiding. Where you are when the seekers set out becomes your den. Outlast the clock to win." : `You are seeking, with ${room.players.filter((p) => p.role === "hider").length} still hidden. Follow your wisp, and check the rumours on your map.`; $("end").hidden = !host || idle || room.phase === "load";
+  pressed($("mhide"), s.mode === "hide"); pressed($("mtag"), s.mode === "tag"); $("mtag").disabled = humans < 2; $("thide").hidden = s.mode !== "hide"; $("ttag").hidden = s.mode !== "tag";
+  $("start").textContent = humans < 2 ? (link?.code ? "Start alone, against three critters" : "Hide three critters and search") : "Start a round";
+  $("stay").checked = !!s.stay; $("hidet").value = s.hide; $("seekt").value = s.seek; $("tagt").value = s.tag; $("after").hidden = room.phase !== "results";
+  $("invite").hidden = !link?.code; if (link?.code) ($("roomcode").textContent = link.code), ($("link").value = `${location.origin}${location.pathname}?room=${link.code}`);
+  if (menuOpen && tab === "lands") worlds(); if (menuOpen && tab === "you") wardrobe();
+  const word = { seeker: "seeking", hider: "hiding", found: "found", it: "it!", runner: "", free: "" };
+  $("who").replaceChildren(...room.players.map((p) => { const i = el("i"), r = p.role === "hider" && p.ready ? "settled" : word[p.role]; i.style.background = coat(p.color).scarf; return el("div", {}, i, `${p.name}${p.id === myId ? " (you)" : ""}${r ? ", " + r : ""}${p.score ? ` · ${p.score}` : ""}`); }));
 }
 const idleHost = () => room?.host === myId && ["lobby", "results"].includes(room.phase);
-const NAME = { crate: "crate", barrel: "barrel", pot: "pot", leaves: "leaves", bough: "branches" };
+let hudKey = "", charmKey = "";
+function hud(dt) {
+  const p = me(); if (!p) return;
+  const left = clockEnd === null ? null : Math.max(0, clockEnd - now), hiding = room.players.filter((q) => q.role === "hider").length, seek = room.phase === "seek" && p.role === "seeker", pad = input.pad;
+  $("clock").firstChild.textContent = room.phase === "lobby" ? room.settings.seed : room.phase === "results" ? "Round over" : left === null ? "No limit" : clockText(Math.ceil(left));
+  $("clock").lastChild.textContent = lessons ? "Learning to play" : { load: "", lobby: room.host === myId ? "Explore, or start a round" : "Waiting for the host to start", hide: p.role === "seeker" ? "Scout the land while they hide" : p.ready ? "Settled in" : "Find somewhere to hide", seek: p.role === "seeker" ? `${hiding} still hidden` : mineNow.slip > now ? `Slipping away, ${Math.ceil(mineNow.slip - now)} s left` : mineNow.frost > now ? `Under frost, ${Math.ceil(mineNow.frost - now)} s left` : "Stay hidden", tag: p.role === "it" ? "You are it" : "Stay out of reach", results: "Free to roam" }[room.phase];
+  if (left !== null && left < 5.05 && left > 0 && Math.ceil(left) !== lastTick && room.phase !== "results") (lastTick = Math.ceil(left)), sound.play("tick");
+  $("warm").hidden = !seek;
+  if (seek) { [...$("warm").firstChild.children].forEach((i, k) => (i.style.background = wisp.heat > k ? HEAT[Math.max(1, wisp.heat)] : "")); $("warm").lastChild.textContent = !wisp.ever ? "" : wisp.dim ? "Your wisp feels nothing" : `${WARM[wisp.heat]}${wisp.trend > 0 ? ", warmer than before" : wisp.trend < 0 ? ", colder than before" : ""}${wisp.high > 0 ? ", above you" : wisp.high < 0 ? ", below you" : ""}`; }
+  $("stamina").style.opacity = body.stamina < 0.995 && !tucked ? 1 : 0; $("stamina").firstChild.style.width = body.stamina * 100 + "%"; $("stamina").className = body.tired ? "tired" : "";
+  // Only what you can do this moment. Everything else is automatic.
+  const keys = [], act = actionNow(p), use = useNow(p);
+  if (act) keys.push([pad ? "X" : "E", act.say]);
+  if (use) keys.push([pad ? "Y" : "Click", use.say]);
+  if (p.role === "hider" && room.phase === "seek" && mineNow.slips > 0 && !(mineNow.slip > now)) keys.push([pad ? "LB" : "Q", "Slip away"]);
+  if (tucked) keys.push([pad ? "A" : "Space", "Hold to peek"]); else if (body.mode === "air") keys.push([pad ? "A" : "Space", "Hold to glide"]); else if (body.mode === "climb") keys.push([pad ? "A" : "Space", "Leap"]); else if (body.mode === "zip") keys.push([pad ? "A" : "Space", "Let go"]);
+  if (!lessons) keys.push([pad ? "View" : "M", "Map"]);
+  if (idleHost() && !lessons) keys.push([pad ? "D-pad up" : "Enter", room.phase === "results" ? "Next island" : "Start a round"]);
+  const k = JSON.stringify(keys); if (k !== hudKey) (hudKey = k), ($("keys").innerHTML = keys.map(([a, b]) => `<span><kbd>${a}</kbd>${b}</span>`).join(""));
+  const some = ["hide", "seek"].includes(room.phase) && !(p.role === "seeker" && room.phase === "hide"), ck = some ? JSON.stringify([mineNow.charms, p.role]) : "";
+  if (ck !== charmKey) { charmKey = ck; $("charms").replaceChildren(...(some ? Object.entries(CHARMS).filter(([c]) => mineNow.charms[c]).map(([c, names]) => { const d = el("div"); d.innerHTML = `<kbd>${1 + Object.keys(CHARMS).indexOf(c)}</kbd><b>${names[p.role === "seeker" ? 1 : 0]} <em>${mineNow.charms[c] > 1 ? "×" + mineNow.charms[c] : ""}</em></b>`; d.firstChild.style.background = "#" + CHARM[c].toString(16).padStart(6, "0"); return d; }) : [])); }
+  // Say where we are, when that changes
+  let name = world.regionAt(body.x, body.z).name; for (const q of world.places) if (hypot(q.x - body.x, q.z - body.z) < 34 && Math.abs(q.y - body.y) < 40) name = q.name;
+  if (name !== here && (hereT += dt) > 0.8) { here = name; hereT = 0; $("place").textContent = name; }
+  if (toastOff && now > toastOff) ($("toast").style.opacity = 0), (toastOff = 0);
+}
+// ---- The map ----------------------------------------------------------------------------------------
+const zoom = { x: 0, z: 0, m: whole }, mini = $("mini").getContext("2d"), big = $("chart").getContext("2d"); let miniIn = 0;
+function overlay(unit) {
+  const people = []; for (const [id, o] of others) { const p = room.players.find((q) => q.id === id); if (o.at && o.rabbit.root.visible && p && (p.role !== "hider" || role() === "hider")) people.push({ x: o.at.x, z: o.at.z, color: coat(p.color).scarf, name: unit > 1.9 ? "" : p.name }); }
+  people.push({ x: body.x, z: body.z, yaw: body.yaw, color: coat(me()?.color || 0).scarf });
+  const spot = lessons?.target; birds = birds.filter((b) => b.till > now);
+  return { unit, people, pin: pin || (spot && { x: spot.x, z: spot.z }), birds, ring: room.phase === "tag" ? room.ring : null, den: mineNow.den, rumours: room.phase === "seek" ? rumours.filter((q) => role() === "seeker" || q.id === myId) : [] };
+}
+function drawMini(dt) { if ((miniIn -= dt) > 0 || !chart) return; miniIn = 0.08; chart.draw(mini, 356, 356, { x: body.x, z: body.z, m: 230 }, overlay(2)); }
+function drawMap() { const c = $("chart"), px = Math.min(innerWidth - 60, innerHeight - 90), r = Math.min(2, devicePixelRatio); if (c.width !== Math.round(px * r)) (c.width = c.height = Math.round(px * r)), (c.style.width = c.style.height = px + "px"); chart.draw(big, c.width, c.height, zoom, { ...overlay(r), names: true }); }
+function openMap() { mapOpen = true; input.down.clear(); document.exitPointerLock?.(); Object.assign(zoom, { x: 0, z: 0, m: whole }); $("bigmap").hidden = false; sound.play("page"); lessons?.note("map"); }
+function closeMap() { if (!mapOpen) return; mapOpen = false; $("bigmap").hidden = true; if (link && !menuOpen) input.lock(); }
+{ const c = $("chart"); let drag = null; const at = (e) => { const b = c.getBoundingClientRect(); return [((e.clientX - b.left) / b.width - 0.5) * zoom.m + zoom.x, ((e.clientY - b.top) / b.height - 0.5) * zoom.m + zoom.z]; };
+  const hold_ = () => { const k = (whole - zoom.m) / 2 + 30; zoom.x = clamp(zoom.x, -k, k); zoom.z = clamp(zoom.z, -k, k); };
+  c.onwheel = (e) => { e.preventDefault(); const [x, z] = at(e); zoom.m = clamp(zoom.m * Math.exp(e.deltaY * 0.0014), 140, whole); const [u, v] = at(e); zoom.x += x - u; zoom.z += z - v; hold_(); };
+  c.onpointerdown = (e) => { drag = { x: e.clientX, y: e.clientY, ox: zoom.x, oz: zoom.z, far: 0 }; c.setPointerCapture(e.pointerId); };
+  c.onpointermove = (e) => { if (!drag) return; const k = zoom.m / c.getBoundingClientRect().width, dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.far = Math.max(drag.far, hypot(dx, dy)); if (drag.far > 4) (zoom.x = drag.ox - dx * k), (zoom.z = drag.oz - dy * k), hold_(); };
+  c.onpointerup = (e) => { if (drag && drag.far <= 4) { const [x, z] = at(e); pin = pin && hypot(pin.x - x, pin.z - z) < zoom.m * 0.03 ? null : { x, z }; sound.play("tick"); } drag = null; };
+  $("bigmap").onclick = (e) => e.target === $("bigmap") && closeMap(); }
+
+// ---- Playing ---------------------------------------------------------------------------------------------
+const lerpBody = (a, b, k) => ({ ...b, x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k, yaw: a.yaw + wrap(b.yaw - a.yaw) * k });
+function simulate(dt) {
+  const p = me(), frozen = menuOpen || mapOpen || room.phase === "load", s = Math.sin(camYaw), c = Math.cos(camYaw), f = frozen ? 0 : input.f, r = frozen ? 0 : input.r;
+  acc = Math.min(acc + dt, 0.1);
+  // Curled up, any step gets you up again, once you have let go of the keys you arrived with.
+  if (tucked && !carry) { if (!f && !r) free = true; else if (free) (link.send({ type: "untuck" }), (tucked = false), (free = false)); }
+  peek += ((tucked && !frozen && input.is("jump") ? 1 : 0) - peek) * damp(12, dt); if (peek < 0.01) peek = 0;
+  let jump = !frozen && input.hit("jump") && !tucked;
+  const it = p?.role === "it", T = under() ? { ...TUNE, crouch: 1.9 } : carry ? { ...TUNE, run: 4.7, sprint: 6.6, jump: 7.8 } : it ? { ...TUNE, run: TUNE.run * 1.05, sprint: TUNE.sprint * 1.06 } : TUNE, still = peek > 0.3, heard = [];
+  const env = { col, water: world.water, ropes: carry ? null : world.ropes, updrafts: world.updrafts, limit: world.limit, ring: room.phase === "tag" ? room.ring : null };
+  while (acc >= DT) {
+    acc -= DT; prev = { x: body.x, y: body.y, z: body.z, yaw: body.yaw };
+    if (locked()) continue;
+    step(body, { x: still ? 0 : s * f - c * r, z: still ? 0 : c * f + s * r, f, r, crouch: under(), jump: !frozen && !tucked && input.is("jump"), jumpPressed: jump }, DT, env, T);
+    heard.push(...body.events); jump = false;
+  }
+  if (jump) input.hits.add("jump"); // a press that lands between fixed steps must not be lost
+  for (const e of new Set(heard)) {
+    if (e === "land") (dip = clamp(body.impact * 0.014, 0, 0.3)), sound.play("land", null, clamp(body.impact / 22, 0.1, 1)), stage.puff(body, Math.round(clamp(body.impact, 3, 16)), { size: 0.26 + body.impact * 0.012 });
+    else sound.play(e === "zip" ? "grab" : e);
+    if (e === "splash") stage.puff({ ...body, y: world.water(body.x, body.z) }, 22, { color: 0xd8f4ff, up: 3.4, out: 1.7, size: 0.2, fall: 1.1, fade: 0.8 });
+    if (e === "bounce" || e === "jump" || e === "slide") stage.puff(body, e === "jump" ? 4 : 10, { size: 0.24 });
+  }
+  if (body.y < -40) spawnAt(world.spawns[0]);
+}
 // The one action button does whatever makes sense here.
 function actionNow(p) {
-  if (!room || !p || p.role === "found" || (p.role === "seeker" && room.phase === "hide") || room.phase === "results") return null;
+  if (!p || !["lobby", "hide", "seek"].includes(room.phase) || p.role === "found" || (p.role === "seeker" && room.phase === "hide")) return null;
   const seeker = p.role === "seeker", firm = body.mode === "ground";
   if (tucked) return { say: carry ? "Come out" : "Get up", send: { type: "untuck" } };
-  if (carry) return seeker || !firm ? null : { say: carry === "leaves" ? "Burrow in" : carry === "bough" ? "Hide behind it" : "Hide under it", send: { type: "tuck" } };
+  if (carry) return seeker || !firm ? null : { say: "Hide under it", send: { type: "tuck" } };
   const q = firm && within(body, items.values());
-  if (q) return { say: q.kind === "leaves" ? (q.flat ? "Rake up the leaves" : "Gather the leaves") : `Pick up the ${NAME[q.kind]}`, send: { type: "lift" } };
-  return seeker || !(firm || body.mode === "climb") ? null : { say: body.mode === "climb" ? "Cling here" : "Curl up here", send: { type: "tuck" } };
+  if (q) return { say: `Pick up the ${q.kind}`, send: { type: "lift" } };
+  if (seeker || !(firm || body.mode === "climb")) return null;
+  return { say: body.mode === "climb" ? "Cling here" : leafy() ? "Hide in here" : "Curl up here", send: { type: "tuck" } };
 }
-// The other one lets go: of what you carry, or of an acorn.
+const leafy = () => (body.y - world.height(body.x, body.z) < 0.4 && world.grassAt(body.x, body.z) > 0.75) || world.bushes.some((q) => Math.abs(q.x - body.x) < 2 && hypot(q.x - body.x, q.y - body.y, q.z - body.z) < q.r + 0.1);
+// The other one lets go: of what you carry, of an acorn, or of caution.
 function useNow(p) {
-  if (!room || !p || p.role === "found" || room.phase === "results" || (p.role === "seeker" && room.phase === "hide") || under()) return null;
+  if (!p) return null;
+  if (room.phase === "tag") return p.role === "it" ? { say: "Lunge", send: { type: "lunge" }, lunge: true } : null;
+  if (!["lobby", "hide", "seek"].includes(room.phase) || p.role === "found" || (p.role === "seeker" && room.phase === "hide") || under()) return null;
   if (carry) return { say: "Set it down", send: { type: "drop" } };
-  return p.role !== "seeker" && acorns > 0 ? { say: `Throw an acorn (${acorns})`, send: { type: "throw", yaw: camYaw, pitch: 0.38 - camPitch } } : null;
+  return p.role === "hider" && mineNow.acorns > 0 ? { say: `Throw an acorn (${mineNow.acorns})`, send: { type: "throw", yaw: camYaw, pitch: 0.38 - camPitch } } : null;
 }
 function actions() {
   const p = me();
   if (input.hit("menu")) return menuOpen ? closeMenu() : openMenu();
   if (!p || menuOpen) return;
-  if (input.hit("tune") && !link.code) ($("tune").hidden = !$("tune").hidden), document.exitPointerLock();
-  if (input.hit("start") && idleHost()) return link.send({ type: "start" });
+  if (input.hit("map")) return mapOpen ? closeMap() : room.phase !== "load" && openMap();
+  if (mapOpen) return input.hits.clear();
+  if (input.hit("start")) { if (lessons) return lessons.skip(); if (idleHost()) return link.send({ type: "start" }); }
+  if (input.hit("slip") && p.role === "hider" && room.phase === "seek" && mineNow.slips > 0 && !(mineNow.slip > now)) (tucked && !carry && link.send({ type: "untuck" }), link.send({ type: "slip" }), toast("Slip away! Nobody can feel you for a minute. Find a new den.", 4.5), sound.play("slip"));
+  Object.keys(CHARMS).forEach((k, i) => input.hit("c" + (i + 1)) && mineNow.charms[k] && link.send({ type: "charm", kind: k }));
   const act = input.hit("act") && actionNow(p), use = input.hit("use") && useNow(p);
+  if (use?.lunge) { if (now < lungeT || body.mode === "climb" || body.mode === "zip") return; lungeT = now + 1.6; const a = camYaw; body.vx += Math.sin(a) * 6.5; body.vz += Math.cos(a) * 6.5; if (body.mode === "ground") body.vy = 2.5; body.yaw = a; sound.play("vault"); }
   for (const a of [act, use]) if (a) (pushState(), link.send(a.send));
 }
-// ---- The wisp: a small light that travels with you. For a seeker it warms near rabbits. --
-const wisp = { heat: 0, pulse: 0, way: null, till: 0, at: new THREE.Vector3(), s: new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })), c: new THREE.Color() };
+// ---- The wisp: a small light that travels with you. For a seeker it warms near hiders. ---------------------
+const wisp = { heat: 0, trend: 0, pulse: 0, way: null, led: 0, at: new THREE.Vector3(), s: new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })), c: new THREE.Color() };
 stage.scene.add(wisp.s);
-const HEAT = ["#6fb8ff", "#ffd36a", "#ff9440", "#ff4a52"].map((c) => new THREE.Color(c));
+const TINTS = HEAT.map((c) => new THREE.Color(c)), GREY = new THREE.Color("#5a6a78");
 function flyWisp(dt, s) {
-  const seeking = me()?.role === "seeker" && room.phase === "seek", a = now * 1.1, led = wisp.till > now;
-  wisp.s.visible = seeking || !["hide", "seek"].includes(room.phase);
-  const to = led ? new THREE.Vector3(s.x + wisp.way[0] * 1.9, s.y + 1.2 + wisp.way[1] * 1.5, s.z + wisp.way[2] * 1.9) : new THREE.Vector3(s.x + Math.cos(a) * 0.75, s.y + 1.35 + Math.sin(a * 1.7) * 0.18, s.z + Math.sin(a) * 0.75);
+  const seeking = role() === "seeker" && room.phase === "seek", a = now * (seeking ? 0.8 + Math.max(0, wisp.heat) * 0.35 : 1.1), led = wisp.led > now;
+  wisp.s.visible = (seeking || ["lobby", "results"].includes(room.phase)) && !tucked;
+  const to = led ? new THREE.Vector3(s.x + wisp.way[0] * 2.4, s.y + 1.2 + wisp.way[1] * 1.6, s.z + wisp.way[2] * 2.4) : new THREE.Vector3(s.x + Math.cos(a) * 0.8, s.y + 1.4 + Math.sin(a * 1.7) * 0.18, s.z + Math.sin(a) * 0.8);
   if (wisp.at.distanceTo(to) > 6) wisp.at.copy(to);
-  wisp.at.lerp(to, damp(led ? 7 : 3.5, dt));
-  wisp.pulse *= Math.exp(-1.6 * dt);
-  wisp.c.lerp(seeking ? HEAT[wisp.heat] : HEAT[1], damp(3, dt));
-  wisp.s.position.copy(wisp.at);
-  wisp.s.material.color.copy(wisp.c).multiplyScalar(1.6 + wisp.pulse * 2);
-  wisp.s.scale.setScalar(0.24 + wisp.pulse * 0.3 + 0.03 * Math.sin(now * 7));
+  wisp.at.lerp(to, damp(led ? 7 : 4.5, dt)); wisp.pulse *= Math.exp(-1.6 * dt);
+  wisp.c.lerp(!seeking ? TINTS[3] : wisp.dim ? GREY : TINTS[Math.max(0, wisp.heat)], damp(3, dt));
+  wisp.s.position.copy(wisp.at); wisp.s.material.color.copy(wisp.c).multiplyScalar(1.6 + wisp.pulse * 2); wisp.s.scale.setScalar(0.26 + (seeking ? Math.max(0, wisp.heat) * 0.03 : 0) + wisp.pulse * 0.3 + 0.03 * Math.sin(now * 7));
 }
-function gotMote(e) {
-  const q = stage.world?.userData.motes[e.i], role = me()?.role;
-  if (q) (stage.puff(q.position, 18, { color: 0xffdc7a, up: 1.8, out: 1.6, size: 0.2, fall: 0, life: 1, y: 0, fade: 0.9 }), (q.visible = false));
-  sound.play("leaf");
-  if (e.way) (wisp.way = e.way), (wisp.till = now + 5);
-  toast(e.way ? "Your wisp points the way" : role === "hider" && room.phase === "hide" ? "A golden mote! Two more acorns." : `Golden motes: ${e.n} of ${e.of}`);
-}
-function pushState() {
-  const r3 = (v) => Math.round(v * 1000) / 1000, s = { mode: body.mode, h: body.h, pk: peek > 0.3 };
-  for (const k of ["x", "y", "z", "yaw", "vx", "vy", "vz", "nx", "ny", "nz"]) s[k] = r3(body[k]);
-  link.send({ type: "state", s });
-}
+function pushState() { const r3 = (v) => Math.round(v * 1000) / 1000, s = { mode: body.mode, h: body.h, pk: peek > 0.3 }; for (const k of ["x", "y", "z", "yaw", "vx", "vy", "vz", "nx", "ny", "nz"]) s[k] = r3(body[k]); link.send({ type: "state", s }); }
+// Who the outstretched arm of "it" is reaching for
+function reaching(s, list) { let best = ARM_RANGE, to = null; for (const q of list) { const d = hypot(q.x - s.x, q.y - s.y, q.z - s.z); if (d < best) (best = d), (to = { x: q.x, y: q.y + 0.75, z: q.z }); } return to; }
 function remotes(dt) {
   if (!snaps.length) return;
-  const newest = snaps.at(-1).t;
-  playT += dt + clamp(newest - 0.12 - playT, -0.1, 0.1) * dt * 2;
-  playT = Math.min(playT, newest);
-  let i = snaps.length - 1;
-  while (i > 0 && snaps[i].t > playT) i--;
-  const a = snaps[i], b = snaps[Math.min(i + 1, snaps.length - 1)], k = b.t > a.t ? clamp((playT - a.t) / (b.t - a.t), 0, 1) : 1, mineIs = me()?.role;
-  const shown = new Set();
+  const newest = snaps.at(-1).t; playT = Math.min(newest, playT + dt + clamp(newest - 0.12 - playT, -0.1, 0.1) * dt * 2);
+  let i = snaps.length - 1; while (i > 0 && snaps[i].t > playT) i--;
+  const a = snaps[i], b = snaps[Math.min(i + 1, snaps.length - 1)], k = b.t > a.t ? clamp((playT - a.t) / (b.t - a.t), 0, 1) : 1, mineIs = role(), shown = new Set();
   for (const q of b.p) {
-    const info = room.players.find((p) => p.id === q.id);
-    if (!info) continue;
-    const o = avatar(info), from = a.p.find((p) => p.id === q.id) || q, s = lerpBody(from, q, k);
-    shown.add(q.id);
-    o.at = s;
-    s.locked = q.l;
-    const go = Math.hypot(q.vx || 0, q.vz || 0) > 0.4;
-    // Under a box you see nothing but the box, until it moves.
-    o.rabbit.root.visible = !q.d || (go && q.d !== "leaves");
-    s.carry = !!q.c;
-    hold(o, q.d || q.c || null, s, !!q.d, dt);
-    o.rabbit.wear(info.look, hat);
-    o.rabbit.update(s, dt, col);
+    const info = room.players.find((p) => p.id === q.id); if (!info) continue;
+    const o = avatar(info), s = lerpBody(a.p.find((p) => p.id === q.id) || q, q, k), v = hypot(q.vx || 0, q.vz || 0);
+    shown.add(q.id); o.at = s; s.locked = q.l; s.carry = !!q.c;
+    if (info.role === "it") s.reach = reaching(s, [body, ...b.p.filter((p) => p.id !== q.id)]);
+    o.rabbit.root.visible = !q.d || v > 0.4; // under a box you see nothing but the box, until it moves
+    hold(o, q.d || q.c || null, s, !!q.d, dt); o.rabbit.wear(info.look, hat); o.rabbit.update(s, dt, col);
     // Never label a hider for the person looking for them.
-    o.tag.visible = room.phase === "lobby" || room.phase === "results" || info.role === "seeker" || mineIs === "hider";
-    if (o.rabbit.steps !== o.steps) (o.steps = o.rabbit.steps), s.h > 1 && sound.play("step", s, clamp(Math.hypot(q.vx || 0, q.vz || 0) / 8, 0.2, 1));
+    o.tag.visible = !playing() || info.role === "seeker" || mineIs === "hider" || room.phase === "tag";
+    if (o.rabbit.steps !== o.steps) (o.steps = o.rabbit.steps), s.h > 1 && sound.play(s.mode === "zip" ? "rope" : "step", s, clamp(v / 8, 0.2, 1));
   }
-  for (const [id, o] of others) if (!shown.has(id)) (o.rabbit.root.visible = false), setProp(o, null);
+  for (const [id, o] of others) if (!shown.has(id)) (o.rabbit.root.visible = false), (o.at = null), hold(o, null, { x: 0, y: 0, z: 0, yaw: 0 }, false, dt);
 }
-// A camera that keeps the rabbit in sight. In the open it slides along walls like any other.
-// Where there is no room for it, it stays back at a comfortable distance and the renderer
-// opens a window through whatever is in between (see CUT in view.js).
+// A camera that keeps you in sight. In the open it slides along walls like any other. Where there is no
+// room for it, it stays back and the renderer opens a window through what is between (see CUT in view.js).
 function camera(dt, view, look) {
   if (Math.abs(look[0]) + Math.abs(look[1]) > 0.0005) lastLook = now;
-  camYaw = wrap(camYaw - look[0]);
-  camPitch = clamp(camPitch + look[1], -0.75, 1.3);
+  camYaw = wrap(camYaw - look[0]); camPitch = clamp(camPitch + look[1], -0.75, 1.3);
   if (peek > 0.02 && peeking(view)) return;
-  const speed = Math.hypot(body.vx, body.vz), idle = now - lastLook, climbing = body.mode === "climb" && !tucked;
+  const speed = hypot(body.vx, body.vz), idle = now - lastLook, climbing = body.mode === "climb" && !tucked, gliding = body.mode === "glide";
   // Leave the mouse alone for a moment and the camera settles in behind you.
-  if (climbing && idle > 0.5) camYaw += wrap(body.yaw - camYaw) * damp(2.6, dt);
-  else if (idle > 1.1 && speed > 2 && !tucked && (input.f > 0.1 || Math.abs(input.r) > 0.5)) {
-    const off = wrap(Math.atan2(body.vx, body.vz) - camYaw);
-    if (Math.abs(off) < 2.3) camYaw += off * damp(1.15 * clamp((idle - 1.1) * 2, 0, 1), dt);
-  }
-  if (idle > 1.6 && speed > 2 && !tucked) camPitch += ((climbing ? 0.12 : 0.27) - camPitch) * damp(0.7, dt);
+  if (climbing && idle > 0.6) camYaw += wrap(body.yaw - camYaw) * damp(2.4, dt);
+  else if (idle > 1.3 && speed > 2 && !tucked && (input.f > 0.1 || Math.abs(input.r) > 0.5)) { const off = wrap(Math.atan2(body.vx, body.vz) - camYaw); if (Math.abs(off) < 2.3) camYaw += off * damp(1.1 * clamp((idle - 1.3) * 2, 0, 1), dt); }
+  if (idle > 2 && speed > 2 && !tucked) camPitch += ((climbing ? 0.1 : gliding ? 0.34 : 0.2) - camPitch) * damp(0.6, dt);
   dip *= Math.exp(-9 * dt);
-  const low = view.h < 1, tx = view.x, ty = view.y + (low ? 0.6 : 1.05) - dip * 0.5, tz = view.z;
-  if (Math.hypot(pivot.x - tx, pivot.y - ty, pivot.z - tz) > 6) pivot.set(tx, ty, tz), trip.set(0, 0, 0), (camDist = 5);
+  const low = view.h < 1, tx = view.x, ty = view.y + (low ? 0.6 : 1.1) - dip * 0.5, tz = view.z;
+  if (hypot(pivot.x - tx, pivot.y - ty, pivot.z - tz) > 6) pivot.set(tx, ty, tz), trip.set(0, 0, 0), (camDist = 5);
   pivot.x += (tx - pivot.x) * damp(20, dt); pivot.z += (tz - pivot.z) * damp(20, dt); pivot.y += (ty - pivot.y) * damp(Math.abs(ty - pivot.y) > 1.2 ? 15 : 7.5, dt);
-  // Look slightly ahead of where you are going.
-  trip.lerp(new THREE.Vector3(tucked ? 0 : body.vx * 0.07, 0, tucked ? 0 : body.vz * 0.07), damp(2.5, dt));
-  const eye = pivot.clone();
-  if (col.clear(pivot.x, pivot.y, pivot.z, pivot.x + trip.x * 1.4, pivot.y, pivot.z + trip.z * 1.4)) eye.add(trip);
+  trip.lerp(new THREE.Vector3(tucked ? 0 : body.vx * 0.07, 0, tucked ? 0 : body.vz * 0.07), damp(2.5, dt)); // look slightly ahead
+  const eye = pivot.clone(); if (col.clear(pivot.x, pivot.y, pivot.z, pivot.x + trip.x * 1.4, pivot.y, pivot.z + trip.z * 1.4)) eye.add(trip);
   // Under a low roof, come in close and stay beneath it.
   const roof = col.ray(eye.x, eye.y, eye.z, 0, 1, 0, 3), snug = roof && roof.d < 2.1;
-  const want = (snug ? 2.9 : tucked ? 5.6 : low ? 4 : climbing ? 5.4 : 5) + clamp(speed - 5, 0, 8) * 0.13;
+  const want = (snug ? 2.9 : tucked ? 5.8 : low ? 4 : climbing ? 6 : gliding ? 6.6 : 5.6) + clamp(speed - 5, 0, 8) * 0.15;
   lid += ((snug ? Math.asin(clamp((roof.d - 0.26) / want, 0.02, 1)) : 1.4) - lid) * damp(9, dt);
-  const pitch = Math.min(camPitch, Math.max(lid, 0.02)), cp = Math.cos(pitch), d = new THREE.Vector3(-Math.sin(camYaw) * cp, Math.sin(pitch), -Math.cos(camYaw) * cp);
-  const side = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw)), up = new THREE.Vector3().crossVectors(d, side);
-  let free = want;
+  const pitch = Math.min(camPitch, Math.max(lid, 0.02)), cp = Math.cos(pitch), d = new THREE.Vector3(-Math.sin(camYaw) * cp, Math.sin(pitch), -Math.cos(camYaw) * cp), side = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw)), up = new THREE.Vector3().crossVectors(d, side);
+  let room_ = want;
   for (const [a, b] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    const o = eye.clone().addScaledVector(side, a * 0.2).addScaledVector(up, b * 0.2);
-    if ((a || b) && !col.clear(eye.x, eye.y, eye.z, o.x, o.y, o.z)) continue;
-    const h = col.ray(o.x, o.y, o.z, d.x, d.y, d.z, want + 0.3);
-    if (h) free = Math.min(free, Math.max(0.3, h.d - 0.3));
+    const o = eye.clone().addScaledVector(side, a * 0.2).addScaledVector(up, b * 0.2); if ((a || b) && !col.clear(eye.x, eye.y, eye.z, o.x, o.y, o.z)) continue;
+    const h = col.ray(o.x, o.y, o.z, d.x, d.y, d.z, want + 0.3); if (h) room_ = Math.min(room_, Math.max(0.3, h.d - 0.3));
   }
-  // Too cramped to pull in: hold back and cut away. A wide band between on and off, and a
-  // short memory, keep it from flickering.
-  const least = climbing ? 2.5 : 1.7;
-  if (free < least) quiet = now + 0.45;
-  blocked = free < least || (blocked && (free < least + 0.7 || now < quiet));
-  const goal = blocked ? Math.min(snug ? 3.6 : want, low ? 3.6 : 4.4) : free;
-  camDist += (goal - camDist) * damp(goal < camDist ? 14 : 3.2, dt);
-  const at = stage.cam.position.copy(eye).addScaledVector(d, camDist);
-  // Rise over any hill in the way, so the ground itself never hides the rabbit.
-  let lift = 0;
-  for (let k = 2; k <= 8; k++) {
-    const u = k / 8, x = eye.x + (at.x - eye.x) * u, z = eye.z + (at.z - eye.z) * u;
-    lift = Math.max(lift, (world.height(x, z) + 0.3 - (eye.y + (at.y - eye.y) * u)) / u);
-  }
-  rise += (lift - rise) * damp(lift > rise ? 12 : 3, dt);
-  at.y = Math.max(at.y + rise, world.height(at.x, at.z) + 0.25);
-  // Under a roof, look down a little: more floor, less ceiling.
+  // Too cramped to pull in: hold back and cut away. A wide band and a short memory stop flicker.
+  const least = climbing ? 2.6 : 1.7; if (room_ < least) quiet = now + 0.45;
+  blocked = room_ < least || (blocked && (room_ < least + 0.7 || now < quiet));
+  const goal = blocked ? Math.min(snug ? 3.6 : want, low ? 3.6 : 4.6) : room_; camDist += (goal - camDist) * damp(goal < camDist ? 14 : 3.2, dt);
+  const at = stage.cam.position.copy(eye).addScaledVector(d, camDist), G = (x, z) => Math.max(world.height(x, z), body.mode === "swim" || view.y > world.water(x, z) - 0.5 ? world.water(x, z) : -99);
+  // Rise over any hill in the way, so the ground itself never hides you. Not when underneath one.
+  let lift = 0; if (view.y > world.height(view.x, view.z) - 0.5) for (let k = 2; k <= 8; k++) { const u = k / 8, x = eye.x + (at.x - eye.x) * u, z = eye.z + (at.z - eye.z) * u; lift = Math.max(lift, (G(x, z) + 0.3 - (eye.y + (at.y - eye.y) * u)) / u); }
+  rise += (lift - rise) * damp(lift > rise ? 12 : 3, dt); at.y = Math.max(at.y + rise, G(at.x, at.z) + 0.25);
   nod += ((snug ? clamp((1.2 - roof.d) * 0.7, 0, 0.5) : 0) - nod) * damp(6, dt);
   stage.cam.lookAt(eye.x, eye.y - nod, eye.z);
-  const fov = 58 + clamp(speed - 5.5, 0, 8) * 1.2;
-  if (Math.abs(fov - stage.cam.fov) > 0.05) (stage.cam.fov += (fov - stage.cam.fov) * damp(3, dt)), stage.cam.updateProjectionMatrix();
+  const fov = 60 + clamp(speed - 5.5, 0, 9) * 1.3; if (Math.abs(fov - stage.cam.fov) > 0.05) (stage.cam.fov += (fov - stage.cam.fov) * damp(3, dt)), stage.cam.updateProjectionMatrix();
 }
-// Out of the leaves come two ears and an eye. Lean with A and D.
+// Two ears and an eye. Lean with A and D.
 function peeking(view) {
-  const x = view.x, z = view.z, roof = col.ray(x, view.y + 0.4, z, 0, 1, 0, 1), top = Math.min(under() ? 1.02 : 0.86, 0.4 + (roof ? roof.d - 0.12 : 1)), fx = Math.sin(camYaw), fz = Math.cos(camYaw), eye = new THREE.Vector3(x, view.y + top, z);
   if (view.mode === "climb") return false;
-  const h = col.ray(x, eye.y, z, fx, 0, fz, 0.6);
+  const x = view.x, z = view.z, roof = col.ray(x, view.y + 0.4, z, 0, 1, 0, 1), top = Math.min(under() ? 1.02 : 0.86, 0.4 + (roof ? roof.d - 0.12 : 1)), fx = Math.sin(camYaw), fz = Math.cos(camYaw), eye = new THREE.Vector3(x, view.y + top, z), h = col.ray(x, eye.y, z, fx, 0, fz, 0.6);
   eye.x += fx * (h ? h.d - 0.15 : 0.42) * peek; eye.z += fz * (h ? h.d - 0.15 : 0.42) * peek;
-  const side = clamp(input.r, -1, 1) * 0.55;
-  if (side && col.clear(eye.x, eye.y, eye.z, eye.x - fz * side * 1.3, eye.y, eye.z + fx * side * 1.3)) (eye.x -= fz * side), (eye.z += fx * side);
-  const cam = stage.cam, k = Math.cos(camPitch);
-  cam.position.lerp(eye, peek > 0.92 ? 1 : 0.35);
-  cam.lookAt(cam.position.x + fx * k, cam.position.y - Math.sin(camPitch), cam.position.z + fz * k);
+  const side = clamp(input.r, -1, 1) * 0.55; if (side && col.clear(eye.x, eye.y, eye.z, eye.x - fz * side * 1.3, eye.y, eye.z + fx * side * 1.3)) (eye.x -= fz * side), (eye.z += fx * side);
+  const cam = stage.cam, k = Math.cos(camPitch); cam.position.lerp(eye, peek > 0.92 ? 1 : 0.35); cam.lookAt(cam.position.x + fx * k, cam.position.y - Math.sin(camPitch), cam.position.z + fz * k);
   if (Math.abs(cam.fov - 52) > 0.1) (cam.fov += (52 - cam.fov) * 0.2), cam.updateProjectionMatrix();
-  blocked = false;
-  camDist = 1.2;
-  return true;
+  blocked = false; camDist = 1.2; return true;
 }
-// What a curious rabbit would look at: other rabbits first, then something golden.
+// What you would turn your head towards: other people first, then something glowing.
 function curious(s) {
-  let best = 7, yaw = camYaw;
-  const try_ = (q, k) => {
-    const d = Math.hypot(q.x - s.x, q.y - s.y, q.z - s.z) * k, a = Math.atan2(q.x - s.x, q.z - s.z);
-    if (d < best && d > 0.4 && Math.abs(wrap(a - s.yaw)) < 1.5) (best = d), (yaw = a);
-  };
-  for (const o of others.values()) if (o.at && o.rabbit.root.visible) try_(o.at, 0.6);
-  for (const q of stage.world?.userData.motes || []) if (q.visible) try_(q.position, 1);
-  return yaw;
+  let best = 8, yaw = camYaw; const look = (q, k) => { const d = hypot(q.x - s.x, q.y - s.y, q.z - s.z) * k, a = Math.atan2(q.x - s.x, q.z - s.z); if (d < best && d > 0.4 && Math.abs(wrap(a - s.yaw)) < 1.5) (best = d), (yaw = a); };
+  for (const o of others.values()) if (o.at && o.rabbit.root.visible) look(o.at, 0.6);
+  world.charms.forEach((q, i) => taken[i] !== "1" && Math.abs(q.x - s.x) < 8 && look(q, 1)); return yaw;
 }
-function fly(dt) {
-  flights = flights.filter((f) => {
-    f.t += dt;
-    const k = Math.min(1, f.t / f.T), at = (a) => f.from[a] + (f.to[a] - f.from[a]) * k;
-    f.q.position.set(at("x"), at("y") + 10 * f.t * Math.max(0, f.T - f.t), at("z"));
-    f.q.rotation.x = f.t * 14;
-    if (k < 1) return true;
-    f.q.removeFromParent();
-    return false;
-  });
+function fly(dt) { flights = flights.filter((f) => { f.t += dt; const k = Math.min(1, f.t / f.T), at = (a) => f.from[a] + (f.to[a] - f.from[a]) * k; f.q.position.set(at("x"), at("y") + 10 * f.t * Math.max(0, f.T - f.t), at("z")); f.q.rotation.x = f.t * 14; if (k < 1) return true; f.q.removeFromParent(); return false; }); }
+function lights(dt, s) {
+  const tag = room.phase === "tag" && room.ring; fence.visible = !!tag; if (tag) { fence.position.set(tag.x, world.height(tag.x, tag.z) - 6, tag.z); fence.scale.set(tag.r + 0.5, 1, tag.r + 0.5); fence.material.uniforms.a.value = 0.32 + 0.4 * clamp(1 - (tag.r - hypot(s.x - tag.x, s.z - tag.z)) / 14, 0, 1); }
+  const den = mineNow.den, d = den ? hypot(den.x - s.x, den.y - s.y, den.z - s.z) : 0; denWall.visible = !!den && d > 6; if (den) { denWall.position.set(den.x, den.y - 1, den.z); denWall.scale.set(DEN, 1, DEN); denWall.material.uniforms.a.value = 0.8 * clamp((d - 6) / 5, 0, 1); if (d > DEN - 2.5 && now > (lights.said || 0)) (lights.said = now + 12), toast("Careful. Any further and the birds will give you away.", 2.5); }
+  const to = lessons?.target || pin; beam.visible = !!to; if (to) { const r = hypot(to.x - s.x, to.z - s.z); beam.position.set(to.x, to.y ?? world.height(to.x, to.z), to.z); const w = clamp(r * 0.008, 0.25, 3); beam.scale.set(w, 1, w); beam.material.uniforms.a.value = clamp((r - 2) / 10, 0.1, 0.75); if (pin && !lessons && r < 5) pin = null; }
 }
 let last = performance.now(), mySteps = 0;
 function frame(t) {
   requestAnimationFrame(frame);
-  const real = (t - last) / 1000, dt = clamp(real, 0.0001, 0.1);
-  last = t;
-  now += Math.max(0, Math.min(real, 5));
-  if (!world) return;
+  const real = (t - last) / 1000, dt = clamp(real, 0.0001, 0.1); last = t; now += Math.max(0, Math.min(real, 5));
+  if (!world || !stage.w || !chart) return;
   const look = input.poll(dt);
-  if (link && room && mine) {
-    if (menuOpen && room.phase === "results") replay.draw(dt);
-    simulate(dt);
-    actions();
+  if (link && room && mine && !busy) {
+    if (menuOpen && tab === "game" && room.phase === "results") replay.draw(dt, chart, room.settings.mode === "tag");
+    simulate(dt); actions();
+    if (!link) return;
     if ((sendIn -= dt) <= 0) (sendIn = 0.05), pushState();
-    const s = lerpBody(prev, body, acc / DT);
-    s.locked = locked();
-    s.carry = !!carry && !tucked;
-    s.pk = peek > 0.3;
-    remotes(dt);
-    camera(dt, s, look);
-    flyWisp(dt, s);
-    const out = peek > 0.25;
-    s.vx = body.vx; s.vz = body.vz;
-    hold(self, carry, s, tucked, dt);
-    if (self.prop) self.prop.visible = !out;
-    mine.root.visible = !out && (!under() || (Math.hypot(body.vx, body.vz) > 0.4 && carry !== "leaves"));
-    mine.update(s, dt, col, tucked ? null : curious(s));
-    drawItems(dt);
-    tend(dt);
-    fly(dt);
+    const s = lerpBody(prev, body, acc / DT); s.locked = locked(); s.carry = !!carry && !tucked; s.pk = peek > 0.3;
+    remotes(dt); camera(dt, s, mapOpen || menuOpen ? [0, 0] : look); flyWisp(dt, s);
+    const seen = [...others.values()].filter((o) => o.at && o.rabbit.root.visible), out = peek > 0.25; s.vx = body.vx; s.vz = body.vz;
+    if (role() === "it") s.reach = reaching(s, seen.map((o) => o.at));
+    hold(self, carry, s, tucked, dt); if (self.prop) self.prop.visible = !out;
+    mine.root.visible = !out && (!under() || hypot(body.vx, body.vz) > 0.4); mine.update(s, dt, col, tucked ? null : curious(s));
+    drawItems(dt); fly(dt); lights(dt, s);
     if (mine.steps !== mySteps) {
-      mySteps = mine.steps;
-      if (body.h > 1) sound.play("step", null, clamp(Math.hypot(body.vx, body.vz) / 10, 0.1, 0.8));
-      if (body.mode === "ground" && !tucked && me()?.role !== "seeker" && world.trail(body.x, body.z) > 0.3 && Math.abs(body.y - world.height(body.x, body.z)) < 0.3) stage.print(body.x, body.y, body.z, Math.atan2(body.vx, body.vz));
-      if (body.mode === "ground") stage.puff(body, body.runT > 0.8 ? 3 : 1, { size: 0.16, out: 0.5, up: 0.4, fade: 0.25 });
+      mySteps = mine.steps; if (body.h > 1) sound.play(body.mode === "zip" ? "rope" : "step", null, clamp(hypot(body.vx, body.vz) / 10, 0.1, 0.8));
+      if (body.mode === "ground") { stage.puff(body, body.runT > 0.8 ? 3 : 1, { size: 0.16, out: 0.5, up: 0.4, fade: 0.25 }); if (!tucked && role() !== "seeker" && Math.abs(body.y - world.height(body.x, body.z)) < 0.3 && (body.y < 3 || body.y > 104)) stage.print(body.x, body.y, body.z, Math.atan2(body.vx, body.vz)); }
     }
     // Pushing through a bush is loud, for you and for anyone listening.
-    for (const [q, at] of [[body, null], ...[...others.values()].filter((o) => o.at && o.rabbit.root.visible).map((o) => [o.at, o.at])]) {
-      const brisk = Math.hypot(q.vx || 0, q.vz || 0) > 1.5 && world.bushes.some((b) => Math.hypot(b.x - q.x, b.z - q.z) < b.r + 0.1 && Math.abs(b.y - q.y) < 1.2);
-      if (brisk && now > (q.rustle || self.rustle || 0)) (self.rustle = now + 0.28), sound.play("rustle", at), stage.puff(q, 3, { color: world.mood.leaf[0], up: 1.2, size: 0.12, y: 0.6, fade: 0.9 });
-    }
-    hud(dt);
-    sound.ears(stage.cam);
-    stage.draw(s, now, real, { blocked, bodies: [body, ...(shakes = shakes.filter((q) => q.till > now)), ...[...others.values()].filter((o) => o.at && o.rabbit.root.visible).map((o) => o.at)].slice(0, 4) });
-    // Photograph the world the first time you are standing somewhere with a view.
-    if (photoIn > 0 && !blocked && !menuOpen && (photoIn -= dt) <= 0) remember(stage.photo());
-  } else {
-    // Title screen: a slow orbit over the world
-    const a = now * 0.045, x = Math.cos(a) * 23, z = Math.sin(a) * 23;
-    wisp.s.visible = false;
-    stage.cam.position.set(x, Math.max(world.height(x, z) + 5, world.spawns[0].y + 8), z);
-    stage.cam.lookAt(0, world.spawns[0].y + 3, 0);
-    stage.draw({ x: 0, y: world.spawns[0].y, z: 0 }, now, real);
+    for (const [q, at] of [[body, null], ...seen.map((o) => [o.at, o.at])]) if (hypot(q.vx || 0, q.vz || 0) > 1.5 && now > (self.rustle || 0) && world.bushes.some((b) => Math.abs(b.x - q.x) < 2 && hypot(b.x - q.x, b.z - q.z) < b.r + 0.1 && Math.abs(b.y - q.y) < 1.2)) (self.rustle = now + 0.28), sound.play("rustle", at), stage.puff(q, 3, { color: 0x7f9a4a, up: 1.2, size: 0.12, y: 0.6, fade: 0.9 });
+    hud(dt); drawMini(dt); if (mapOpen) drawMap(); lessons?.tick(dt); sound.ears(stage.cam); voices();
+    stage.draw(s, now, real, { blocked, bodies: [body, ...(shakes = shakes.filter((q) => q.till > now)), ...seen.map((o) => o.at)].slice(0, 4) });
+    if (photoIn > 0 && !blocked && !menuOpen && !mapOpen && (photoIn -= dt) <= 0) remember(stage.photo());
+  } else if (!link) title(dt, real);
+  else stage.draw({ x: body.x, y: body.y, z: body.z, h: 1.25 }, now, real);
+  for (let i = marks.length - 1; i >= 0; i--) { const m = marks[i], k = (m.t += dt) / m.time, d = m.s.position.distanceTo(stage.cam.position); m.s.scale.setScalar(d * (0.05 + ((m.t * 1.2) % 1) * 0.09)); m.s.material.opacity = (1 - k) * (1 - ((m.t * 1.2) % 1)); if (k >= 1) (m.s.removeFromParent(), marks.splice(i, 1)); }
+}
+let voiceT = 0;
+function voices() { if (now < voiceT) return; voiceT = now + 0.4; let wet = 0; for (let i = 0; i < 8; i++) for (const r of [6, 18]) { const x = body.x + Math.cos(i * 0.785) * r, z = body.z + Math.sin(i * 0.785) * r; if (world.water(x, z) > world.height(x, z)) wet += r === 6 ? 0.1 : 0.05; } sound.ambience(now, { high: body.y, wet: clamp(wet, 0, 1), speed: hypot(body.vx, body.vy, body.vz), night: !!world.mood.night, bare: body.y > 105 || world.regionAt(body.x, body.z).kind === "mesa", at: body }); }
+// Title screen: your character on the green, and the island behind.
+function title(dt, real) {
+  if (!mine) dress();
+  const s = title.at?.w === world ? title.at : (title.at = stand()), a = s.yaw + Math.sin(now * 0.09) * 0.12, wide = innerWidth > 760;
+  mine.root.visible = true; mine.update({ ...s, mode: "ground", h: 1.25, vx: 0, vy: 0, vz: 0, yaw: s.yaw + 0.45 }, dt, world.col, s.yaw + Math.sin(now * 0.4) * 0.3);
+  const c = stage.cam, x = s.x + Math.sin(a) * 4.1, z = s.z + Math.cos(a) * 4.1; c.position.set(x, Math.max(world.height(x, z) + 0.5, s.y + 1.35), z); if (c.fov !== 50) (c.fov = 50), c.updateProjectionMatrix();
+  const k = wide ? 1.25 : 0; c.lookAt(s.x - Math.cos(a) * k, s.y + 1.15, s.z + Math.sin(a) * k); wisp.s.visible = fence.visible = denWall.visible = beam.visible = false;
+  stage.draw(s, now, real);
+}
+// Somewhere open with a long view of the mountains behind.
+function stand() {
+  let best = null, top = -1e9; const peak = world.regions.find((q) => q.kind === "peaks");
+  for (const h of [world.home, ...world.land.sites.filter((q) => q.y > 4)]) for (let i = 0; i < 10; i++) {
+    const a = i * 0.628, x = h.x + Math.sin(a) * (h.r * 0.5 + 10), z = h.z + Math.cos(a) * (h.r * 0.5 + 10), y = world.height(x, z), yaw = Math.atan2(x - peak.x, z - peak.z), far = hypot(x - peak.x, z - peak.z);
+    if (y < 3 || y > 70 || world.water(x, z) > y || world.col.slope(x, z)[1] < 0.95 || world.col.touches(x, y + 1, z, 0.9) || far < 180 || far > 560) continue;
+    const cx = x + Math.sin(yaw) * 4.1, cz = z + Math.cos(yaw) * 4.1, cy = y + 1.35; let v = -Math.abs(far - 330) * 0.02 - world.grassAt(x, z) * 4; if (world.col.touches(cx, cy, cz, 0.6) || world.height(cx, cz) > y + 0.7) continue;
+    for (const [e, up] of [[0, 0.12], [0.18, 0.1], [-0.18, 0.1], [0.36, 0.08], [-0.36, 0.08], [0, 0.03]]) { const r = world.col.ray(cx, cy, cz, -Math.sin(yaw + e), up, -Math.cos(yaw + e), 200); v += r ? r.d / 60 : 4; }
+    if (v > top) (top = v), (best = { x, y, z, yaw, w: world });
   }
-  for (let i = marks.length - 1; i >= 0; i--) {
-    const m = marks[i], k = (m.t += dt) / m.time, d = m.s.position.distanceTo(stage.cam.position);
-    m.s.scale.setScalar(d * (0.05 + ((m.t * 1.2) % 1) * 0.09));
-    m.s.material.opacity = (1 - k) * (1 - ((m.t * 1.2) % 1));
-    if (k >= 1) (m.s.removeFromParent(), marks.splice(i, 1));
-  }
+  return best || { ...world.spawns[0], w: world };
 }
 
-// ---- Entering and leaving ------------------------------------------------------------
-$("name").value = localStorage.rabbitName || "";
-$("code").value = (params.get("room") || "").toUpperCase();
-if ($("code").value) ($("join").className = "go"), ($("solo").className = "");
+// ---- Entering and leaving --------------------------------------------------------------------------------------
+$("name").value = localStorage.rabbitName || ""; $("code").value = (params.get("room") || "").toUpperCase();
+if ($("code").value) ($("join").className = "go"), ($("host").className = "");
 const today = () => `Day ${new Date().toISOString().slice(0, 10)}`;
 async function enter(kind) {
-  const name = $("name").value.trim() || "Rabbit", buttons = [...$("title").querySelectorAll("button")];
-  localStorage.rabbitName = $("name").value.trim();
-  sound.wake();
-  input.lock();
-  $("error").textContent = kind === "solo" || kind === "daily" ? "" : "Connecting…";
-  buttons.forEach((b) => (b.disabled = true));
+  const name = $("name").value.trim() || "Wanderer", buttons = [...$("title").querySelectorAll("button")]; localStorage.rabbitName = $("name").value.trim();
+  sound.wake(); input.lock(); $("error").textContent = kind === "host" || kind === "join" ? "Connecting…" : ""; buttons.forEach((b) => (b.disabled = true));
   try {
-    if (kind === "daily") loadWorld(today());
-    const opts = { seed: world.seed, world, look: stats().hat, daily: kind === "daily" };
-    if (kind === "solo" || kind === "daily") link = net.solo(name, opts, onMessage);
-    else if (kind === "host") link = await net.host(name, opts, onMessage);
-    else {
-      if ($("code").value.trim().length !== 5) throw new Error("Room codes have five letters or numbers.");
-      link = await net.join($("code").value.trim(), name, opts.look, onMessage, () => leave("The host left, so the room closed."));
-    }
-    $("title").hidden = true;
-    $("play").hidden = false;
-    $("error").textContent = "";
-    input.active = true;
-    refresh();
-    if (kind === "host") openMenu();
-    else if (kind === "daily") link.send({ type: "start" }), toast("Today's world. Find all three as fast as you can.", 4);
-    else toast(`${world.mood.name}. ${world.twist ? TWISTS[world.twist] : "Try picking things up. Enter starts a round."}`, 5), kind === "join" && toast("Explore while the host sets up.", 4);
-  } catch (e) {
-    document.exitPointerLock?.();
-    $("error").textContent = e.message;
-  }
+    if (kind === "daily") await loadWorld(today()); if (kind === "learn") await loadWorld("Thistle");
+    const opts = { seed: world.seed, world, grow, look: stats().hat, kind: stats().kind, daily: kind === "daily" };
+    if (kind === "join") { const code = $("code").value.trim(); if (code.length !== 5) throw new Error("Room codes have five letters or numbers."); link = await net.join(code, name, opts, onMessage, () => leave("The host left, so the room closed.")); }
+    else link = kind === "host" ? await net.host(name, opts, onMessage) : net.solo(name, opts, onMessage);
+    $("title").hidden = true; $("play").hidden = false; $("error").textContent = ""; input.active = true; if (kind !== "join") remember(); refresh();
+    if (kind === "host") openMenu("game");
+    else if (kind === "daily") link.send({ type: "start" });
+    else if (kind === "learn") lessons = new Lessons({ body: () => body, world: () => world, tucked: () => tucked, room: () => room, look: () => camYaw, send: (m) => link.send(m), toast, chime: () => sound.play("charm"), hats: () => earned({ rounds: 1 }), done: () => { lessons = null; $("lesson").hidden = true; } });
+    else toast(kind === "join" ? "Explore while the host sets up" : `${world.mood.name} on ${world.seed}. Go anywhere. Enter hides three critters to find.`, 6);
+  } catch (e) { document.exitPointerLock?.(); $("error").textContent = e.message; }
   buttons.forEach((b) => (b.disabled = false));
 }
 function leave(why = "") {
-  link?.close();
-  link = room = myId = null;
-  menuOpen = tucked = false;
-  carry = null;
-  peek = 0;
-  arrange(world.items);
-  replay.clear();
-  pins.forEach((q) => (q.visible = false));
-  $("kindle").style.opacity = 0;
-  for (const o of others.values()) drop(o);
-  others.clear();
-  snaps.length = 0;
-  setProp(self, null);
-  mine?.dispose();
-  mine = null;
-  input.active = false;
-  document.exitPointerLock?.();
-  $("menu").hidden = $("play").hidden = $("tune").hidden = true;
-  $("title").hidden = false;
-  $("error").textContent = why;
+  closeMap(); link?.close(); link = room = myId = lessons = null; menuOpen = tucked = busy = false; waiting = []; carry = null; peek = 0; rumours = []; birds = []; pin = null; mineNow = { charms: {}, slips: 0, slip: 0, frost: 0, acorns: 0, den: null };
+  layout([]); replay.clear(); for (const o of others.values()) drop(o); others.clear(); snaps.length = 0; self.prop?.removeFromParent(); Object.assign(self, { prop: null, kind: null }); mine?.dispose(); mine = null;
+  for (let i = 0; i < world.charms.length; i++) stage.world.userData.charm(i, true); taken = "";
+  input.active = false; document.exitPointerLock?.(); $("menu").hidden = $("play").hidden = $("lesson").hidden = $("loading").hidden = true; $("title").hidden = false; $("error").textContent = why; wardrobe();
 }
-$("solo").onclick = () => enter("solo");
-$("daily").onclick = () => enter("daily");
-$("host").onclick = () => enter("host");
+for (const k of ["host", "solo", "learn", "daily"]) $(k).onclick = () => enter(k);
 $("title").querySelector("form").onsubmit = (e) => (e.preventDefault(), enter("join"));
-$("resume").onclick = closeMenu;
-$("quit").onclick = () => leave();
-$("copy").onclick = async () => {
-  try {
-    await navigator.clipboard.writeText($("link").value);
-    $("copy").textContent = "Copied";
-  } catch {
-    $("link").select();
-    $("copy").textContent = "Press Cmd or Ctrl+C";
-  }
-  setTimeout(() => ($("copy").textContent = "Copy link"), 1800);
-};
-const settings = (seed) => link.send({ type: "settings", seed: seed || $("seed").value.trim(), hide: +$("hidet").value, seek: +$("seekt").value, stay: $("stay").checked });
-$("stay").onchange = $("seed").onchange = $("hidet").onchange = $("seekt").onchange = () => settings();
+$("prev").onclick = () => pick(stats().kind - 1); $("next").onclick = () => pick(stats().kind + 1);
+$("resume").onclick = closeMenu; $("quit").onclick = () => leave();
+$("copy").onclick = async () => { try { await navigator.clipboard.writeText($("link").value); $("copy").textContent = "Copied"; } catch { $("link").select(); $("copy").textContent = "Press Cmd or Ctrl+C"; } setTimeout(() => ($("copy").textContent = "Copy link"), 1800); };
+const settings = (seed, mode) => link.send({ type: "settings", seed, mode, hide: +$("hidet").value, seek: +$("seekt").value, tag: +$("tagt").value, stay: $("stay").checked });
+$("stay").onchange = $("hidet").onchange = $("seekt").onchange = $("tagt").onchange = () => settings();
+$("mhide").onclick = () => settings(undefined, "hide"); $("mtag").onclick = () => settings(undefined, "tag");
+$("seed").onchange = () => { const v = $("seed").value.trim(); if (v) (($("seed").value = ""), settings(v), closeMenu()); };
 $("apply").onclick = () => (settings(newSeed()), closeMenu());
-$("start").onclick = () => link.send({ type: "start" });
-$("end").onclick = () => (link.send({ type: "stop" }), closeMenu());
-$("sens").value = input.sens;
-$("sens").oninput = () => (localStorage.sens = input.sens = +$("sens").value);
-$("vol").value = localStorage.volume ?? 0.7;
-$("vol").oninput = () => sound.volume(+$("vol").value);
-document.addEventListener("pointerlockchange", () => {
-  if (!document.pointerLockElement && input.active && !menuOpen && $("tune").hidden) openMenu();
-});
-addEventListener("keydown", (e) => {
-  if (e.code !== "Escape" || !link || document.pointerLockElement) return;
-  menuOpen ? closeMenu() : openMenu();
-});
-// Movement tuning, for practice only
-$("tune").innerHTML = "<h2>Movement tuning</h2>" + Object.entries(TUNE).map(([k, v]) => `<label>${k}<input type="range" data-k="${k}" min="0" max="${v * 2.5}" step="${v / 50}" value="${v}"><output>${v}</output></label>`).join("");
-$("tune").oninput = (e) => {
-  TUNE[e.target.dataset.k] = +e.target.value;
-  e.target.nextElementSibling.textContent = (+e.target.value).toFixed(2);
-};
-
-if (params.has("daily")) ($("daily").className = "go"), ($("solo").className = "");
-loadWorld(params.has("daily") ? today() : params.get("seed") || newSeed());
-hats();
+$("start").onclick = () => link.send({ type: "start" }); $("end").onclick = () => (link.send({ type: "stop" }), closeMenu());
+$("sens").value = input.sens; $("sens").oninput = () => (localStorage.sens = input.sens = +$("sens").value);
+$("vol").value = localStorage.volume ?? 0.7; $("vol").oninput = () => sound.volume(+$("vol").value);
+$("quality").value = localStorage["hs.quality"] ?? 2; $("quality").onchange = () => { localStorage["hs.quality"] = $("quality").value; stage.quality(+$("quality").value); }; stage.quality(+$("quality").value);
+document.addEventListener("pointerlockchange", () => { if (!document.pointerLockElement && input.active && !menuOpen && !mapOpen) openMenu(); });
+addEventListener("keydown", (e) => { if (e.code !== "Escape" || !link || document.pointerLockElement) return; mapOpen ? closeMap() : menuOpen ? closeMenu() : openMenu(); });
+if (params.has("daily")) ($("daily").className = "go"), ($("host").className = "");
+wardrobe();
+loadWorld(params.has("daily") ? today() : params.get("seed") || newSeed()).then(() => ($("title").hidden = false));
 requestAnimationFrame(frame);
-document.title = "Hide & Seekers";
-window.game = { get mine() { return mine; }, get body() { return body; }, get world() { return world; }, get room() { return room; }, get link() { return link; }, get others() { return others; }, get snaps() { return snaps; }, get locked() { return locked(); }, get hands() { return { carry, tucked, acorns, peek, kindle }; }, get items() { return items; }, get col() { return col; }, stage, look: (y, p) => ((camYaw = y), (camPitch = p), (lastLook = now)), warp: (s) => spawnAt(s), get cam() { return { camYaw, camDist, camPitch, blocked }; } };
+window.game = { get mine() { return mine; }, get body() { return body; }, get world() { return world; }, get room() { return room; }, get link() { return link; }, get others() { return others; }, get snaps() { return snaps; }, get now() { return mineNow; }, get tucked() { return tucked; }, get carry() { return carry; }, get items() { return items; }, get col() { return col; }, get lessons() { return lessons; }, get rumours() { return rumours; }, get wisp() { return wisp; }, get busy() { return busy; }, stage, look: (y, p) => ((camYaw = y), (camPitch = p), (lastLook = now)), warp: (s) => spawnAt(s), get cam() { return { camYaw, camDist, camPitch, blocked }; } };
