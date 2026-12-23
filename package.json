@@ -1,0 +1,18 @@
+{
+  "name": "hide-and-seekers",
+  "version": "1.0.0",
+  "description": "A browser hide-and-seek game with worlds grown from a name",
+  "scripts": {
+    "game": "vite --config game/vite.config.js",
+    "game:build": "vite build --config game/vite.config.js",
+    "game:test": "node --test game/test/*.test.js"
+  },
+  "license": "UNLICENSED",
+  "type": "module",
+  "dependencies": {
+    "peerjs": "^1.5.5",
+    "three": "^0.187.0",
+    "vite": "^8.4.2"
+  },
+  "private": true
+}
