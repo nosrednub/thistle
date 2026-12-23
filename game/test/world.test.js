@@ -38,6 +38,9 @@ for (const seed of seeds)
     assert.ok(w.sites.length >= 12);
     assert.deepEqual(cut, []);
     assert.deepEqual(w.motes.filter((m) => !ok({ ...m, y: m.y - 0.6 })), [], "every mote can be collected");
+    assert.equal(w.lanterns.length, 8);
+    assert.deepEqual(w.lanterns.filter((l) => !ok(l)), [], "every lantern can be reached");
+    for (const k of ["crate", "barrel", "leaves", "bough"]) assert.ok(w.items.some((q) => q.kind === k), `has a ${k}`);
     assert.ok(w.spots.length >= 50 && kinds.size >= 8, `${w.spots.length} spots, ${kinds.size} kinds`);
     assert.ok(w.zips.length + w.bridges >= 2);
   });

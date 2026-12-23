@@ -1,6 +1,6 @@
 // Keyboard, mouse and gamepad, reduced to one shape for the controller.
-const KEYS = { KeyW: "up", ArrowUp: "up", KeyS: "down", ArrowDown: "down", KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right", Space: "jump", KeyE: "act", Enter: "act", Backquote: "tune" };
-const PAD = { 0: "jump", 2: "act", 3: "whistle", 9: "menu" };
+const KEYS = { KeyW: "up", ArrowUp: "up", KeyS: "down", ArrowDown: "down", KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right", Space: "jump", KeyE: "act", Enter: "start", Backquote: "tune" };
+const PAD = { 0: "jump", 2: "act", 3: "use", 8: "start", 9: "menu" };
 
 export class Input {
   constructor(canvas) {
@@ -25,7 +25,7 @@ export class Input {
     addEventListener("blur", () => this.down.clear());
     canvas.addEventListener("mousedown", (e) => {
       if (!this.active) return;
-      if (document.pointerLockElement === canvas) return e.button === 0 && this.hits.add("whistle");
+      if (document.pointerLockElement === canvas) return e.button === 0 && this.hits.add("use");
       this.lock();
       this.drag = true;
     });

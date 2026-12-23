@@ -9,7 +9,7 @@
   :root { --ink: #1d2a2c; --cream: #fdf6e6; --rust: #cf4a2c; --line: #1d2a2c26; font: 16px/1.4 system-ui, sans-serif; color: var(--ink); }
   * { box-sizing: border-box; }
   body { margin: 0; overflow: hidden; background: #a9c6cf; }
-  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
   .card { background: var(--cream); border-radius: 14px; box-shadow: 0 10px 40px #0003; padding: 22px 24px; }
   h1 { font-size: 34px; line-height: 1.05; margin: 0 0 6px; letter-spacing: -0.02em; }
   h2 { font-size: 20px; margin: 0 0 8px; }
@@ -26,7 +26,12 @@
   #title, #menu { position: fixed; inset: 0; display: grid; place-items: center; padding: 20px; background: #10202455; overflow: auto; }
   #title .card { width: min(420px, 100%); display: grid; gap: 12px; }
   #title p, #menu p { margin: 0; }
-  #menu .card { width: min(560px, 100%); display: grid; gap: 14px; }
+  #menu .card { width: min(560px, 100%); display: grid; gap: 14px; margin: auto; }
+  #menu .card:has(#replaybox:not([hidden])) { width: min(760px, 100%); }
+  #after { display: flex; flex-wrap: wrap; gap: 18px; }
+  #after:not(:has(> :not([hidden]))) { display: none; }
+  #results { flex: 1 1 240px; display: grid; gap: 6px; align-content: start; }
+  #replaybox { flex: 0 1 340px; }
   kbd { font: 600 12px/1 ui-monospace, monospace; background: #fff; border: 1.5px solid var(--line); border-radius: 5px; padding: 3px 6px; white-space: nowrap; }
   .error { color: #a62a12; font-size: 14px; min-height: 1.3em; }
   .hud { position: fixed; pointer-events: none; color: #fff; text-shadow: 0 1px 3px #000a; }
@@ -57,6 +62,15 @@
   #tune { position: fixed; right: 14px; top: 14px; width: 270px; max-height: calc(100vh - 28px); overflow: auto; padding: 14px; font-size: 13px; }
   #tune label { grid-template-columns: 88px 1fr 40px; align-items: center; }
   #tune input { padding: 0; }
+  #kindle { bottom: 78px; left: 50%; width: 220px; margin-left: -110px; text-align: center; font-size: 14px; opacity: 0; transition: opacity 0.2s; }
+  #kindle div { height: 9px; margin-top: 5px; border-radius: 9px; background: #10202488; overflow: hidden; }
+  #kindle div i { display: block; height: 100%; width: 0; background: #ffc24a; }
+  #replay { width: 100%; max-width: 380px; aspect-ratio: 1; display: block; margin: 0 auto; border-radius: 12px; background: #1d2a2c; }
+  #hats { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+  #hats button { padding: 6px 10px; font-size: 13px; display: grid; }
+  #hats button[aria-pressed="true"] { border-color: var(--rust); box-shadow: inset 0 0 0 1px var(--rust); }
+  #hats small { font-weight: 400; }
+  #menu { align-items: start; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -67,14 +81,16 @@
   <div id="clock" class="hud" role="timer"><b></b><span></span></div>
   <div id="toast" class="hud" role="status"></div>
   <div id="stamina" class="hud"><i></i></div>
+  <div id="kindle" class="hud"><span>Lighting the lantern</span><div><i></i></div></div>
   <div id="keys" class="hud"></div>
-  <div id="blind" hidden><span>You are the seeker. They are hiding.</span><b></b><span>Listen for them. Finding someone is only half of it.</span></div>
+  <div id="blind" hidden><span>You are the seeker. They are hiding.</span><b></b><span>Look for prints, shaking bushes, and boxes that were not there before.</span></div>
 </div>
 <div id="title">
   <form class="card">
     <div><h1>Hide &amp; Seekers</h1><p>Finding them is only half of it. Now work out how to get there.</p></div>
     <label>Your name <input id="name" maxlength="16" autocomplete="off" placeholder="Rabbit" /></label>
     <button type="button" class="go" id="solo">Practice alone</button>
+    <button type="button" id="daily">World of the day</button>
     <button type="button" id="host">Host a room for friends</button>
     <div class="row"><label>Room code <input id="code" maxlength="5" autocomplete="off" spellcheck="false" /></label><button type="submit" id="join">Join room</button></div>
     <div class="error" id="error" role="alert"></div>
@@ -82,7 +98,7 @@
 </div>
 <div id="menu" hidden>
   <div class="card">
-    <div id="results" hidden></div>
+    <div id="after"><div id="results" hidden></div><div id="replaybox" hidden><canvas id="replay" aria-label="Map replay of the round"></canvas></div></div>
     <div id="invite" hidden><h2>Room <span id="roomcode"></span></h2><div class="row"><input id="link" readonly aria-label="Invite link" /><button id="copy" style="flex:0 0 auto">Copy link</button></div></div>
     <div class="row"><button id="resume" class="go">Back to game</button><button id="end">End this round</button><button id="quit">Leave</button></div>
     <div id="hostbox" style="display:grid;gap:10px">
@@ -91,11 +107,13 @@
     </div>
     <p id="waiting">The host starts the round. Explore while you wait.</p>
     <div id="worldbox"><h2>Worlds you have visited</h2><div id="worlds"></div></div>
-    <p class="how"><kbd>W A S D</kbd> move <kbd>Mouse</kbd> look <kbd>Space</kbd> jump <kbd>E</kbd> hide, dash or start. The rabbit climbs, crawls, sprints, rides ziplines and tags by itself.</p>
+    <p class="how"><kbd>W A S D</kbd> move <kbd>Mouse</kbd> look <kbd>Space</kbd> jump, or peek while hidden <kbd>E</kbd> pick up or hide <kbd>Click</kbd> set down, or throw an acorn. The rest happens by itself.</p>
+    <p class="how">Hiders win by standing beside enough lanterns to light them. Seekers win by finding everyone, or by running out the clock.</p>
+    <details><summary>Hats</summary><div id="hats"></div></details>
     <details><summary>Settings</summary>
       <div class="row">
         <label>World name <input id="seed" maxlength="24" /></label>
-        <label>Hiding time <select id="hidet"><option value="20">20 s</option><option value="45">45 s</option><option value="75">75 s</option><option value="120">2 min</option></select></label>
+        <label>Hiding time <select id="hidet"><option value="20">20 s</option><option value="30">30 s</option><option value="45">45 s</option><option value="75">75 s</option><option value="120">2 min</option></select></label>
         <label>Seeking time <select id="seekt"><option value="120">2 min</option><option value="240">4 min</option><option value="480">8 min</option><option value="900">15 min</option><option value="0">No limit</option></select></label>
       </div>
       <div class="row"><label>Mouse speed <input type="range" id="sens" min="0.3" max="2.5" step="0.1" /></label><label>Volume <input type="range" id="vol" min="0" max="1" step="0.05" /></label></div>

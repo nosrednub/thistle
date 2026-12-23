@@ -34,6 +34,28 @@ export class Collider {
     }
   }
 
+  // The same world with its own set of movable things in it. The still part is shared.
+  fork() {
+    const c = Object.assign(Object.create(Collider.prototype), this);
+    c.stamp = new Uint32Array(this.stamp.length);
+    c.tick = 0;
+    c.movers = new Map();
+    return c;
+  }
+  // Put a loose solid thing at a place, given its triangles there.
+  set(id, tris, x, y, z, r) {
+    const n = new Float32Array(tris.length / 3);
+    for (let k = 0; k < tris.length; k += 9) {
+      const ux = tris[k + 3] - tris[k], uy = tris[k + 4] - tris[k + 1], uz = tris[k + 5] - tris[k + 2], vx = tris[k + 6] - tris[k], vy = tris[k + 7] - tris[k + 1], vz = tris[k + 8] - tris[k + 2],
+        a = uy * vz - uz * vy, b = uz * vx - ux * vz, c = ux * vy - uy * vx, l = Math.hypot(a, b, c) || 1;
+      n.set([a / l, b / l, c / l], k / 3);
+    }
+    this.movers.set(id, { t: tris, n, x, y, z, r });
+  }
+  unset(id) {
+    this.movers.delete(id);
+  }
+
   // Visit every triangle whose closest point is within r of c. fn(nx,ny,nz,depth,tag,py)
   sphere(cx, cy, cz, r, fn) {
     const t = this.t, tick = ++this.tick;
@@ -56,6 +78,14 @@ export class Collider {
             fn(this.n[n] * s, this.n[n + 1] * s, this.n[n + 2] * s, r, this.tags[i], Q[1]);
           } else fn(dx / d, dy / d, dz / d, r - d, this.tags[i], Q[1]);
         }
+    if (this.movers) for (const m of this.movers.values()) {
+      if ((cx - m.x) ** 2 + (cy - m.y) ** 2 + (cz - m.z) ** 2 > (r + m.r) ** 2) continue;
+      for (let k = 0; k < m.t.length; k += 9) {
+        closest(m.t, k, cx, cy, cz);
+        const dx = cx - Q[0], dy = cy - Q[1], dz = cz - Q[2], d = Math.hypot(dx, dy, dz);
+        if (d < r && d > 1e-6) fn(dx / d, dy / d, dz / d, r - d, TAG.NORMAL, Q[1]);
+      }
+    }
   }
 
   touches(cx, cy, cz, r) {
@@ -101,6 +131,19 @@ export class Collider {
       if (nx < nz) (x += sx), (nx += tx);
       else (z += sz), (nz += tz);
     }
+    let loose = null;
+    if (this.movers) for (const m of this.movers.values()) {
+      const ax = m.x - ox, ay = m.y - oy, az = m.z - oz, u = Math.max(0, Math.min(best, ax * dx + ay * dy + az * dz));
+      if ((ax - dx * u) ** 2 + (ay - dy * u) ** 2 + (az - dz * u) ** 2 > m.r * m.r) continue;
+      for (let k = 0; k < m.t.length; k += 9) {
+        const d = strike(m.t, k, ox, oy, oz, dx, dy, dz);
+        if (d > 1e-5 && d < best) (best = d), (loose = [m.n, k / 3]);
+      }
+    }
+    if (loose) {
+      const [q, i] = loose, s = q[i] * dx + q[i + 1] * dy + q[i + 2] * dz > 0 ? -1 : 1;
+      return { d: best, x: ox + dx * best, y: oy + dy * best, z: oz + dz * best, nx: q[i] * s, ny: q[i + 1] * s, nz: q[i + 2] * s, tag: TAG.NORMAL };
+    }
     if (hit < 0) return null;
     const n = hit * 3, s = this.n[n] * dx + this.n[n + 1] * dy + this.n[n + 2] * dz > 0 ? -1 : 1;
     return {
@@ -113,6 +156,17 @@ export class Collider {
     const x = bx - ax, y = by - ay, z = bz - az, l = Math.hypot(x, y, z);
     return l < 1e-4 || !this.ray(ax, ay, az, x / l, y / l, z / l, l - 0.02);
   }
+}
+
+// Distance along a ray to one triangle, or -1.
+function strike(t, k, ox, oy, oz, dx, dy, dz) {
+  const ax = t[k + 3] - t[k], ay = t[k + 4] - t[k + 1], az = t[k + 5] - t[k + 2], bx = t[k + 6] - t[k], by = t[k + 7] - t[k + 1], bz = t[k + 8] - t[k + 2],
+    px = dy * bz - dz * by, py = dz * bx - dx * bz, pz = dx * by - dy * bx, det = ax * px + ay * py + az * pz;
+  if (Math.abs(det) < 1e-9) return -1;
+  const x = ox - t[k], y = oy - t[k + 1], z = oz - t[k + 2], u = (x * px + y * py + z * pz) / det;
+  if (u < 0 || u > 1) return -1;
+  const qx = y * az - z * ay, qy = z * ax - x * az, qz = x * ay - y * ax, v = (dx * qx + dy * qy + dz * qz) / det;
+  return v < 0 || u + v > 1 ? -1 : (bx * qx + by * qy + bz * qz) / det;
 }
 
 // Ericson, Real-Time Collision Detection 5.1.5, writing into Q.

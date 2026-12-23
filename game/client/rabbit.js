@@ -237,6 +237,8 @@ export class Rabbit {
     // Glide over stair treads instead of popping up them.
     this.y = grounded ? clamp(mix(this.y, s.y, 1 - Math.exp(-20 * dt)), s.y - 0.3, s.y + 0.3) : s.y;
     this.root.position.set(s.x, this.y, s.z);
+    const roof = s.mode === "climb" ? null : col?.ray(s.x, this.y + 0.6, s.z, 0, 1, 0, 1.1);
+    this.duck = roof ? clamp((1.1 - roof.d) / 0.15, 0, 1) : 0;
     this.root.rotation.y = s.yaw;
     const sin = Math.sin(s.yaw), cos = Math.cos(s.yaw), fwd = this.vel.x * sin + this.vel.z * cos, side = this.vel.x * cos - this.vel.z * sin, speed = Math.hypot(this.vel.x, this.vel.z);
     const ax = this.acc.x * sin + this.acc.z * cos;
@@ -407,6 +409,13 @@ export class Rabbit {
         p[x] = sg * 0.08; p[y] = mix(0.15, 0.5, go) + Math.sin(o * 2) * 0.06; p[z] = mix(0, -0.42, go); p[r] = 1.1;
       }
     }
+    // Something held overhead takes both arms.
+    if (s.carry && s.mode !== "climb" && s.mode !== "mantle" && s.mode !== "zip") {
+      const bob = Math.sin(this.phase * Math.PI * 4) * 0.015;
+      for (const i of [0, 1]) { const [a, b, c] = arms(i); p[a] = (i ? -1 : 1) * 0.21; p[b] = 1.24 + bob; p[c] = 0.06; }
+      p.ear = 1.15;
+      elbowPole = [V(0.9, -0.1, -0.4), V(-0.9, -0.1, -0.4)];
+    }
     p.hy += this.squash;
     if (watch !== null && s.mode !== "climb") {
       const d = Math.atan2(Math.sin(watch - s.yaw), Math.cos(watch - s.yaw));
@@ -492,6 +501,8 @@ export class Rabbit {
     const blink = this.t % 3.7 < 0.11 ? 0.15 : 1;
     for (const e of this.eyes) e.scale.y = blink;
     // Ears swing late: a damped spring dragged by the body's acceleration.
+    // Under a low roof they fold back instead of poking through it.
+    p.ear = Math.max(p.ear, 1.45 * this.duck);
     const pull = clamp(p.ear + this.acc.y * -0.006, -0.9, 1.6);
     ["L", "R"].forEach((s, i) => {
       const o = i * 2, twitch = Math.sin(this.t * 0.9 + i * 2) > 0.985 ? 0.25 : 0;
@@ -530,6 +541,15 @@ export class Rabbit {
       const [, ra, rb] = BONES[i];
       bone.quaternion.setFromUnitVectors(V().subVectors(REST[rb], REST[ra]).normalize(), d);
     }
+  }
+  wear(i, make) {
+    if (this.hatIs === i) return;
+    this.hatIs = i;
+    this.hat?.removeFromParent();
+    this.hat = i ? make(i) : null;
+    if (!this.hat) return;
+    this.hat.position.set(0, 0.145, -0.012);
+    this.bones[INDEX.head].add(this.hat);
   }
   dispose() {
     this.mesh.geometry.dispose();

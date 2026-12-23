@@ -125,7 +125,7 @@ function cards(kind, list, { cast = true, bend = 1 } = {}) {
   mat.onBeforeCompile = (s) => {
     link(s);
     s.vertexShader = "attribute vec3 lean; varying vec3 vLean, wp; varying float tall; uniform float wind; uniform vec4 touch[4];\n" + s.vertexShader.replace("#include <project_vertex>", `
-      vec4 w = modelMatrix * instanceMatrix * vec4(transformed, 1.); vec3 root = (instanceMatrix * vec4(0., 0., 0., 1.)).xyz;
+      vec4 w = modelMatrix * instanceMatrix * vec4(transformed, 1.); vec3 root = (modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xyz;
       tall = ${kind === "leaves" ? "1." : "uv.y"};
       float gust = sin(wind * 1.6 + root.x * .5 + root.z * .4) + .5 * sin(wind * 3.7 + root.x * 1.9 + root.y);
       w.xz += vec2(gust, cos(wind * 1.2 + root.z * .6)) * ${kind === "leaves" ? ".035" : ".07"} * tall * tall;
@@ -387,6 +387,29 @@ export function buildWorld(w) {
     return q;
   });
   g.add(gifts);
+
+  // Lanterns for the hiders to light, dark until then
+  const iron = new THREE.MeshStandardMaterial({ color: "#3a3836", roughness: 0.6, metalness: 0.5 }), post = new THREE.CylinderGeometry(0.045, 0.07, 1.15, 8).translate(0, 0.575, 0), roof = new THREE.ConeGeometry(0.21, 0.16, 6).translate(0, 1.55, 0), foot = new THREE.CylinderGeometry(0.15, 0.17, 0.05, 6).translate(0, 1.17, 0), pane = new THREE.CylinderGeometry(0.13, 0.11, 0.28, 6).translate(0, 1.33, 0);
+  g.userData.lanterns = w.lanterns.map((l) => {
+    const q = new THREE.Group(), glass = new THREE.Mesh(pane, new THREE.MeshBasicMaterial({ color: "#23303a" })), s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap(), color: new THREE.Color(2, 1.25, 0.5), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    s.position.y = 1.33; s.scale.setScalar(2.6); s.visible = false;
+    for (const geo of [post, roof, foot]) { const m = new THREE.Mesh(geo, iron); m.castShadow = true; q.add(m); }
+    q.add(glass, s);
+    q.position.set(l.x + 0.55, l.y, l.z);
+    q.visible = false;
+    q.userData.set = (on) => (glass.material.color.set(on ? new THREE.Color(4, 2.5, 0.9) : "#23303a"), (s.visible = on));
+    g.add(q);
+    return q;
+  });
+  // Puffcaps: brush one and it bursts into a cloud
+  const capG = new THREE.SphereGeometry(0.26, 14, 10).scale(1, 0.86, 1).translate(0, 0.24, 0), capM = new THREE.MeshStandardMaterial({ color: "#e9dcf4", roughness: 0.7, emissive: "#8a6bb8", emissiveIntensity: night ? 0.55 : 0.18 });
+  g.userData.caps = w.puffcaps.map((c) => {
+    const q = new THREE.Group();
+    for (const [x, z, k] of [[0, 0, 1.25], [0.34, 0.12, 0.8], [-0.2, 0.3, 0.65]]) { const m = new THREE.Mesh(capG, capM); m.position.set(x, 0, z); m.scale.setScalar(k); m.castShadow = true; q.add(m); }
+    q.position.set(c.x, c.y, c.z);
+    g.add(q);
+    return q;
+  });
   g.userData.tick = (time) => {
     wind.value = time;
     gifts.children.forEach((l, i) => ((l.rotation.y = time * 0.9 + i), (l.position.y = l.userData.y + Math.sin(time * 1.6 + i) * 0.08)));
@@ -404,8 +427,44 @@ export function glowMap() {
   return (_glow = new THREE.CanvasTexture(c));
 }
 
-export function propObject(kind) {
-  const m = new THREE.Mesh(shape(propMesh(kind)), surface("prop", false));
+// A heap of single leaves, or a cut bough standing on its stem. Coloured by the world.
+function soft(kind, mood) {
+  const r = stream("soft", kind), cols = mood.leaf.map((h) => new THREE.Color(h));
+  if (kind === "bough") {
+    const g = new THREE.Group(), list = [], green = new THREE.Color(mood.grass);
+    for (let i = 0; i < 46; i++) {
+      const t = r.next(), a = r.range(-1.25, 1.25) * (0.4 + t * 0.6), y = 0.2 + t * 1.25, x = Math.sin(a) * 0.85 * Math.sin(Math.min(1, t + 0.25) * 2.5), z = r.range(-0.2, 0.2), s = r.range(0.55, 0.85);
+      list.push({ x, y, z, rx: r.next() * 6.28, ry: r.next() * 6.28, rz: r.next() * 6.28, w: s, h: s, n: [x * 0.5, 0.6, z > 0 ? 0.6 : -0.6], c: (i % 3 ? green : r.pick(cols)).clone().multiplyScalar(r.range(0.7, 1.15)) });
+    }
+    const wood = new THREE.MeshStandardMaterial({ color: "#6b4a33", roughness: 1 });
+    for (const a of [-0.55, 0, 0.5]) { const q = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.045, 1.3, 6).translate(0, 0.65, 0), wood); q.rotation.z = a; q.castShadow = true; g.add(q); }
+    g.add(cards("leaves", list));
+    return g;
+  }
+  const n = 420, geo = new THREE.BufferGeometry(), o = new THREE.Object3D();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute([0, 0, -1, -0.5, 0.12, 0, 0, 0, 1, 0, 0, -1, 0, 0, 1, 0.5, 0.12, 0], 3));
+  geo.computeVertexNormals();
+  const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.9 }), n), g = new THREE.Group();
+  const under = new THREE.Mesh(new THREE.SphereGeometry(0.78, 18, 8, 0, 7, 0, 1.57).scale(1, 0.86, 1), new THREE.MeshStandardMaterial({ color: cols[0].clone().multiplyScalar(0.4), roughness: 1 }));
+  for (let i = 0; i < n; i++) {
+    const a = r.next() * 6.283, e = Math.acos(1 - r.next()), d = r.range(0.9, 1.08) + (e > 1.35 ? r.next() * 0.3 : 0), x = Math.cos(a) * Math.sin(e) * 0.82 * d, z = Math.sin(a) * Math.sin(e) * 0.82 * d;
+    o.position.set(x, Math.max(0.03, Math.cos(e) * 0.72 * d), z);
+    o.rotation.set(Math.sin(e) * Math.sin(a) + r.range(-0.4, 0.4), r.next() * 6.28, -Math.sin(e) * Math.cos(a) + r.range(-0.4, 0.4));
+    o.scale.setScalar(r.range(0.1, 0.19));
+    o.updateMatrix();
+    m.setMatrixAt(i, o.matrix);
+    m.setColorAt(i, r.pick(cols).clone().multiplyScalar(r.range(0.7, 1.2)));
+  }
+  m.castShadow = m.receiveShadow = under.receiveShadow = true;
+  m.frustumCulled = false;
+  g.add(under, m);
+  return g;
+}
+const made = {};
+export function propObject(kind, mood) {
+  if (kind === "leaves" || kind === "bough") return soft(kind, mood);
+  made[kind] ||= [shape(propMesh(kind)), surface("prop", false)];
+  const m = new THREE.Mesh(...made[kind]);
   m.castShadow = m.receiveShadow = true;
   return m;
 }
@@ -538,11 +597,14 @@ export class Stage {
     this.world = buildWorld(w);
     this.w = w;
     this.lamps.forEach((l) => ((l.lamp = null), (l.intensity = 0)));
+    this.extra = [];
+    this.clouds = [];
+    this.wipe();
     this.scene.add(this.world);
     const t = w.mood, u = this.sky.material.uniforms, night = t.night ? 1 : 0;
     u.low.value.set(t.sky[1]); u.high.value.set(t.sky[0]);
     u.night.value = this.grade.u.night.value = t.name === "Gloamwood" ? 1 : night * 0.5;
-    this.scene.fog = new THREE.FogExp2(t.fog, night ? 0.0155 : 0.011);
+    this.scene.fog = new THREE.FogExp2(t.fog, (night ? 0.0155 : 0.011) * (w.twist === "Fog" ? 3.4 : 1));
     this.sun.color.set(t.sun);
     this.sun.intensity = t.power;
     sunC.value.set(t.sun).multiplyScalar(t.power / 4);
@@ -567,7 +629,7 @@ export class Stage {
     this.near.position.set(focus.x, focus.y + 1.5, focus.z).lerp(cam.position, 0.25);
     this.near.intensity = 0.7 + this.open * 2.2;
     if (this.w) {
-      const want = this.w.lamps.map((l) => [Math.hypot(l.x - focus.x, l.y - focus.y - 1, l.z - focus.z), l]).filter((q) => q[0] < 17).sort((a, b) => a[0] - b[0]).slice(0, this.lamps.length).map((q) => q[1]);
+      const want = [...this.w.lamps, ...this.extra].map((l) => [Math.hypot(l.x - focus.x, l.y - focus.y - 1, l.z - focus.z), l]).filter((q) => q[0] < 17).sort((a, b) => a[0] - b[0]).slice(0, this.lamps.length).map((q) => q[1]);
       for (const l of this.lamps) {
         const keep = want.includes(l.lamp), goal = keep ? l.lamp.power * (this.w.mood.night ? 9 : 6.5) : 0;
         l.intensity += (goal - l.intensity) * (1 - Math.exp(-6 * step));
@@ -577,6 +639,7 @@ export class Stage {
         }
       }
     }
+    this.age(step);
     const a = this.motesOf.geometry.attributes;
     this.bits.forEach((b, i) => {
       if ((b.t += step) > b.life) return a.size.setX(i, 0);
@@ -612,6 +675,39 @@ export class Stage {
       if (this.scale > 0.75) (this.scale *= 0.84), this.resize();
       else if (!this.grade.mat.defines.PLAIN) (this.grade.mat.defines.PLAIN = 1), (this.grade.mat.needsUpdate = true);
     }
+  }
+  // ---- Footprints and smoke -------------------------------------------------------------
+  wipe() {
+    if (!this.paws) {
+      const g = new THREE.CircleGeometry(0.075, 9).scale(0.8, 1.55, 1).rotateX(-Math.PI / 2);
+      this.paws = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: "#1f150c", transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), 320);
+      this.paws.frustumCulled = false;
+      this.scene.add(this.paws);
+    }
+    this.steps = [];
+    this.paws.count = 0;
+  }
+  print(x, y, z, yaw, age = 0) {
+    this.side = -(this.side || 1);
+    this.steps.push({ x: x + Math.cos(yaw) * 0.09 * this.side, y: y + 0.03, z: z - Math.sin(yaw) * 0.09 * this.side, yaw, age });
+    if (this.steps.length > 320) this.steps.shift();
+  }
+  cloud(at, time) {
+    this.clouds.push({ at, time, next: 0 });
+  }
+  age(dt) {
+    for (const c of this.clouds) {
+      c.time -= dt;
+      if ((c.next -= dt) <= 0) (c.next = 0.16), this.puff(c.at, 7, { color: 0xd9cde8, up: 1, out: 3.2, size: 2, life: 1.5, y: 0.7, fade: 0.8, fall: 0 });
+    }
+    this.clouds = this.clouds.filter((c) => c.time > 0.8);
+    if (!this.steps.length) return;
+    this.o ||= new THREE.Object3D();
+    for (const s of this.steps) s.age += dt;
+    this.steps = this.steps.filter((s) => s.age < 45);
+    this.steps.forEach((s, i) => (this.o.position.set(s.x, s.y, s.z), (this.o.rotation.y = s.yaw), this.o.scale.setScalar(Math.min(1, (45 - s.age) / 20)), this.o.updateMatrix(), this.paws.setMatrixAt(i, this.o.matrix)));
+    this.paws.count = this.steps.length;
+    this.paws.instanceMatrix.needsUpdate = true;
   }
   // A postcard of the current frame. Call straight after draw().
   photo() {

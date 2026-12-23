@@ -3,7 +3,7 @@
 import { Collider, TAG } from "./collide.js";
 import { createBody, step, fits, DT } from "./controller.js";
 
-export const VERSION = 2;
+export const VERSION = 3;
 export const RADIUS = 42;
 
 export function stream(...key) {
@@ -182,7 +182,7 @@ export function makeWorld(seed) {
   let w;
   for (let k = 0; k < 6; k++) {
     w = grow(k ? `${seed}~${k}` : seed);
-    if (w.zips.length + w.bridges >= 2 && w.spots.length >= 55 && w.motes.length >= 4) break;
+    if (w.zips.length + w.bridges >= 2 && w.spots.length >= 55 && w.motes.length >= 4 && w.lanterns.length === 8) break;
   }
   return Object.assign(w, { seed });
 }
@@ -214,6 +214,8 @@ function grow(seed) {
     return Math.abs(v - off - Math.sin(u * 0.1 + phase) * bend);
   };
   const sites = plan(seed, mood, land, course);
+  // About half of all worlds bend one rule.
+  const tr = stream(seed, "twist"), twist = tr.next() < 0.5 ? null : tr.pick(["Fog", "Full pockets", "Leaf fall"]);
   STONE = hex(mood.stone);
   const foliage = [], lamps = [], motes = [], spots = [], zips = [], leaves = [], bushes = [], props = [], anchors = [], blockers = [];
   const leafCols = mood.leaf.map(hex), GRASS = hex(mood.grass);
@@ -258,7 +260,9 @@ function grow(seed) {
       const l = s.x * s.x + s.z * s.z || 1, u = clamp((x * s.x + z * s.z) / l);
       best = Math.min(best, Math.hypot(x - s.x * u, z - s.z * u));
     }
-    return smooth(1.7, 0.7, best + n3(x * 0.4, z * 0.4, 11) * 0.6);
+    // Paths thin out as they meet, so grass and flowers can grow in the middle clearing.
+    const wide = mix(0.45, 1, smooth(2, 10, Math.hypot(x, z)));
+    return smooth(1.7, 0.7, best / wide + n3(x * 0.4, z * 0.4, 11) * 0.6);
   };
   const G = 52, ground = [];
   for (let i = -G; i <= G; i++) for (let j = -G; j <= G; j++) {
@@ -833,10 +837,8 @@ function grow(seed) {
     for (let i = 0; i < n; i++) prop(r.pick(["barrel", "crate", "pot"]), i * 1.1, 0, r.range(-0.3, 0.3), r);
   });
   const drawn = Object.keys(b.mats).length;
-  for (const p of props) {
-    b.at(p.x, p.y, p.z, p.yaw);
-    addProp(b, p.kind, "prop", true);
-  }
+  const puffcaps = [];
+  scatter("puffcaps", 8, 1, (r, x, z) => puffcaps.push({ x, y: height(x, z), z }));
 
   const col = new Collider(new Float32Array(b.solid), Uint8Array.from(b.tags));
   // Let the real controller settle each hiding spot, and drop any it does not fit.
@@ -852,14 +854,49 @@ function grow(seed) {
   const sealed = (s) => ["crawlspace", "corner", "loft", "vault", "cave", "acorn", "hollow", "knothole", "log"].includes(s.kind) && !wayOut(col, s);
   for (let i = spots.length - 1; i >= 0; i--) if (sealed(spots[i])) spots.splice(i, 1);
   for (let i = motes.length - 1; i >= 0; i--) if (!wayOut(col, { ...motes[i], y: motes[i].y - 0.6 })) motes.splice(i, 1);
+  // --- Loose things: anyone can carry them, hide under them, stack them, block a gap ---
+  const items = props.map((p) => ({ ...p })), lr = stream(seed, "loose");
+  const lay = (kind, x, z) => {
+    const h = Math.hypot(x, z) < RADIUS - 1 && col.ray(x, height(x, z) + 1.6, z, 0, -1, 0, 3);
+    if (!h || h.ny < 0.8 || water(x, z) > h.y - 0.1 || col.touches(x, h.y + 0.62, z, 0.45) || items.some((q) => Math.hypot(q.x - x, q.z - z) < 1.4)) return false;
+    return !!items.push({ kind, x, y: h.y, z, yaw: lr.next() * 6.28 });
+  };
+  const near = (kind, s, lo, hi) => { for (let k = 0; k < 14; k++) { const a = lr.next() * 6.28, d = lr.range(lo, hi); if (lay(kind, s.x + Math.cos(a) * d, s.z + Math.sin(a) * d)) return; } };
+  for (const kind of ["crate", "leaves", "bough", "barrel"]) near(kind, sites[0], 3.6, 5.6);
+  for (const s of sites) if (s.kind === "tree") near("leaves", s, 3.6, 6), near("bough", s, 3.8, 6.5);
+  for (let i = twist === "Leaf fall" ? 22 : 8; i; i--) near("leaves", sites[0], 7, RADIUS - 4);
+  for (let i = 5; i; i--) near("bough", sites[0], 7, RADIUS - 4), near(lr.pick(["crate", "barrel"]), sites[0], 7, RADIUS - 4);
+  items.forEach((q, i) => (q.id = i));
+  // --- Lanterns for the hiders to light: spread out, some up high -------------------
+  const lanterns = [], maybe = spots.filter((s) => s.y > height(s.x, s.z) + 2 && fits(col, s.x, s.y + 0.02, s.z, 1.25)).map(({ x, y, z }) => ({ x, y, z, high: true }));
+  for (const s of sites) if (s.kind !== "hub" && s.kind !== "pond") for (let k = 0; k < 6; k++) {
+    const a = lr.next() * 6.28, d = s.r * lr.range(0.7, 1.15), x = s.x + Math.cos(a) * d, z = s.z + Math.sin(a) * d, y = height(x, z), h = Math.hypot(x, z) < RADIUS - 2 && col.ray(x, y + 1.7, z, 0, -1, 0, 2.2);
+    if (h && h.ny > 0.85 && Math.abs(h.y - y) < 0.25 && water(x, z) < h.y && fits(col, x, h.y + 0.05, z, 1.25) && !col.ray(x, h.y + 0.5, z, 0, 1, 0, 6)) maybe.push({ x, y: h.y, z });
+  }
+  for (let i = maybe.length - 1; i > 0; i--) { const j = lr.int(i + 1); [maybe[i], maybe[j]] = [maybe[j], maybe[i]]; }
+  for (let gap = 13; lanterns.length < 8 && gap > 5; gap -= 2)
+    for (const q of maybe) if (lanterns.length < 8 && !(q.high && lanterns.filter((l) => l.high).length > 2) && lanterns.every((l) => Math.hypot(l.x - q.x, l.z - q.z) > gap)) lanterns.push(q);
   const spawns = Array.from({ length: 8 }, (_, i) => {
     const a = (i / 8) * 6.2832 + 0.4;
     return { x: Math.cos(a) * 2, y: hubY + 0.1, z: Math.sin(a) * 2, yaw: Math.atan2(Math.cos(a), Math.sin(a)) };
   });
-  return { version: VERSION, seed, mood, sites, col, mats: b.mats, drawn, spots, foliage, lamps, motes, land, course, zips, leaves, bushes, props, spawns, water, waterY, pond, height, trail, bridges, env };
+  return { version: VERSION, seed, twist, items, lanterns, puffcaps, mood, sites, col, mats: b.mats, drawn, spots, foliage, lamps, motes, land, course, zips, leaves, bushes, spawns, water, waterY, pond, height, trail, bridges, env };
 }
 
-export const DISGUISES = ["barrel", "crate", "pot", "bush"];
+// What can be carried. Solid things can be climbed and stacked; soft ones only hide you.
+export const SOLID = ["barrel", "crate", "pot"];
+const shapes = {};
+// Triangles of a solid thing standing at a place, for collision.
+export function solidAt(kind, x, y, z, yaw) {
+  const t = (shapes[kind] ||= (() => { const b = new Builder(); addProp(b, kind, "prop", true); return b.solid; })()), out = new Float32Array(t.length), c = Math.cos(yaw), s = Math.sin(yaw);
+  for (let i = 0; i < t.length; i += 3) (out[i] = x + t[i] * c + t[i + 2] * s), (out[i + 1] = y + t[i + 1]), (out[i + 2] = z - t[i] * s + t[i + 2] * c);
+  return out;
+}
+// Keep a collider in step with one loose thing.
+export function lodge(col, q) {
+  if (q.gone || q.by != null || !SOLID.includes(q.kind)) return col.unset(q.id);
+  col.set(q.id, solidAt(q.kind, q.x, q.y, q.z, q.yaw), q.x, q.y + 0.5, q.z, 0.86);
+}
 export function addProp(b, kind, mat, solid) {
   if (kind === "crate") {
     b.box(-0.45, 0, -0.45, 0.45, 0.9, 0.45, mat, tint(WOOD, 1.25), 0, solid);
@@ -869,10 +906,6 @@ export function addProp(b, kind, mat, solid) {
     for (const y of [0.2, 0.74]) b.tube([[0, y, 0], [0, y + 0.08, 0]], [0.45, 0.45], 12, mat, hex(0x4c4a48), { solid: false });
   } else if (kind === "pot")
     b.tube([[0, 0, 0], [0, 0.2, 0], [0, 0.5, 0], [0, 0.78, 0], [0, 0.88, 0], [0, 0.95, 0]], [0.24, 0.42, 0.48, 0.3, 0.24, 0.34], 12, mat, hex(0xc06a42), { solid });
-  else {
-    const n = noise("disguise"), c = hex(0x5f8a3c);
-    for (let q = 0; q < 5; q++) b.blob(Math.cos(q * 1.3) * 0.3, 0.42 + (q % 2) * 0.14, Math.sin(q * 1.3) * 0.3, 0.55, 0.85, n, mat, tint(c, 0.9 + q * 0.05), { solid: false, rough: 0.5, freq: 2.6, seg: 9 });
-  }
 }
 export function propMesh(kind) {
   const b = new Builder();
