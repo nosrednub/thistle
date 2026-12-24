@@ -158,7 +158,7 @@ export class Collider {
   touches(x, y, z, r) { let hit = false; this.sphere(x, y, z, r, () => (hit = true)); return hit; }
   // Nearest hit along a unit direction. The normal faces the ray origin.
   ray(ox, oy, oz, dx, dy, dz, max, land = true) {
-    let best = max, n = null, tag = 0;
+    let best = max, n = null, tag = 0, back = false;
     if (land) { const d = this.shoot(ox, oy, oz, dx, dy, dz, max); if (d < best) (best = d), (n = this.slope(ox + dx * d, oz + dz * d)); }
     const seen = (q) => {
       const ax = q.x - ox, az = q.z - oz, l2 = dx * dx + dz * dz, u = l2 > 1e-9 ? Math.max(0, Math.min(best, (ax * dx + az * dz) / l2)) : 0;
@@ -167,7 +167,7 @@ export class Collider {
       const s = q.s, x = -ax, z = -az, lx = dx * q.cos - dz * q.sin, lz = dx * q.sin + dz * q.cos, d = q.shape.ray((x * q.cos - z * q.sin) / s, (oy - q.y) / s, (x * q.sin + z * q.cos) / s, lx, dy, lz, best / s) * s;
       if (d >= best - 1e-6) return;
       q.shape.load(q.shape.hit); q.shape.face();
-      const a = N3[0], b = N3[1], c = N3[2], f = a * lx + b * dy + c * lz > 0 && !q.shape.solid ? -1 : 1; // the skin of solid rock keeps its own side, so that nothing beneath it can be taken for a ledge
+      const a = N3[0], b = N3[1], c = N3[2], f = (back = a * lx + b * dy + c * lz > 0) && !q.shape.solid ? -1 : 1; // the skin of solid rock keeps its own side, so that nothing beneath it can be taken for a ledge
       best = d; n = [(a * q.cos + c * q.sin) * f, b * f, (c * q.cos - a * q.sin) * f]; tag = q.shape.tags ? q.shape.tags[q.shape.hit] : 0;
     };
     if (max < CELL) this.near(ox + (dx * max) / 2, oz + (dz * max) / 2, (max * Math.hypot(dx, dz)) / 2 + 0.01, seen);
@@ -184,7 +184,7 @@ export class Collider {
       }
       for (const q of this.movers.values()) seen(q);
     }
-    return n && { d: best, x: ox + dx * best, y: oy + dy * best, z: oz + dz * best, nx: n[0], ny: n[1], nz: n[2], tag };
+    return n && { d: best, x: ox + dx * best, y: oy + dy * best, z: oz + dz * best, nx: n[0], ny: n[1], nz: n[2], tag, back };
   }
   // Distance to the land along a ray, or max.
   shoot(ox, oy, oz, dx, dy, dz, max) {

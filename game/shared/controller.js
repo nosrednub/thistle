@@ -83,6 +83,7 @@ function tryMantle(s, col, dx, dz, fromClimb, low) {
     if (!face || face.ny > 0.55) continue;
     if (!fits(col, x, top.y + 0.03, z, LOW)) continue;
     if (col.ray(s.x, s.y + 0.6, s.z, 0, 1, 0, Math.max(0.1, rise - 0.2))) continue;
+    if (!open(col, s.x, top.y + 0.38, s.z, x, z)) continue; // the inside of a roof is no floor
     const speed = pace, vault = !fromClimb && rise < 1.15 && speed > 3.4;
     if (low && !vault) continue;
     s.mantle = {
@@ -97,6 +98,9 @@ function tryMantle(s, col, dx, dz, fromClimb, low) {
   }
   return false;
 }
+
+// Can the chest pass level from here to there, with nothing in between?
+const open = (col, ax, y, az, bx, bz) => col.clear(ax, y, az, bx, y, bz);
 
 function attach(s, col, dx, dz) {
   if (s.release > 0 || s.tired || s.h < 1) return false;
@@ -148,11 +152,14 @@ function overLip(s, col, ex, ez) {
   const cx = s.x, cy = s.y + HALFWAY, cz = s.z, roof = col.ray(cx, cy, cz, 0, 1, 0, 1.15);
   if (!roof || roof.ny > -0.25) return false;
   for (const low of [0, 0.45]) for (let o = 0.6; o < 2.6; o += 0.2) {
+    if (low && !col.clear(cx, cy, cz, cx, cy - low, cz)) break;
     const x = cx + ex * o, z = cz + ez * o, y = cy - low;
     if (!col.clear(cx, y, cz, x, y, z)) break;
     if (col.touches(x, y, z, 0.3) || col.ray(x, y, z, 0, 1, 0, 2.7 + low)) continue;
-    const ix = x - ex * 0.62, iz = z - ez * 0.62, top = col.ray(ix, cy + 2.6, iz, 0, -1, 0, 2.6);
-    if (!top || top.ny < 0.15 || top.tag !== TAG.NORMAL) continue;
+    const ix = x - ex * 0.62, iz = z - ez * 0.62, top = open(col, x, cy + 2.6, z, ix, iz) && col.ray(ix, cy + 2.6, iz, 0, -1, 0, 2.6);
+    if (!top || top.ny < 0.15 || top.tag !== TAG.NORMAL || top.back) continue;
+    // Up, across and in, at the height the chest will really be: the inside of a thick roof looks like a floor.
+    const over = top.y + 0.8; if (!col.clear(x, y, z, x, over, z) || !open(col, x, over, z, ix, iz) || !col.clear(ix, over, iz, ix, top.y + 0.1, iz)) continue;
     const stand = top.ny > WALK && fits(col, ix, top.y + 0.03, iz, LOW), k = stand ? 0 : HOLD;
     const x1 = top.x + top.nx * k, y1 = stand ? top.y + 0.01 : top.y + top.ny * k - HALFWAY, z1 = top.z + top.nz * k;
     if (!stand && (top.ny > 0.68 || col.touches(x1, y1 + HALFWAY, z1, 0.26))) continue;
@@ -331,7 +338,7 @@ function onRope(s, u, dt, T, col) {
       for (const d of [0.7, 1.1, 1.6, 2.1]) for (let i = 0; i < 12; i++) {
         const a = i * 0.5236, x = s.x + Math.sin(a) * d, z = s.z + Math.cos(a) * d, f = col.ray(x, P0.y + 0.5, z, 0, -1, 0, 3.4);
         if (!f || f.ny < 0.75) continue;
-        const v = d * 0.5 + Math.abs(f.y - s.y) * 0.8 - (Math.sin(a) * tx + Math.cos(a) * tz) * dir * 0.25 - (q.steep ? (f.y - s.y) * dir * 0.7 : 0);
+        const v = d * 0.5 + Math.abs(f.y - s.y) * 0.8 - (Math.sin(a) * tx + Math.cos(a) * tz) * dir * 0.25 - (q.steep ? (f.y - s.y) * dir * 0.7 : 0) + (open(col, s.x, P0.y + 0.5, s.z, x, z) ? 0 : 4);
         if (v < score && fits(col, x, f.y + 0.04, z, STAND, 0.05)) (score = v), (best = f);
       }
       if (best) { const x = best.x - s.x, z = best.z - s.z, m = Math.hypot(x, z) || 1; s.mantle = { x0: s.x, y0: s.y, z0: s.z, x1: best.x, y1: best.y + 0.01, z1: best.z, t: 0, dx: x / m, dz: z / m, time: 0.42, exit: 1.5, vault: true }; s.mode = "mantle"; s.vx = s.vy = s.vz = 0; s.events.push("mantle"); return; }
@@ -405,7 +412,17 @@ function tight(s, col, wx, wz) {
 // you push against, crawling or sliding under what is low, catching ropes. A press of jump in the
 // air opens the leaf until it is let go of; holding on through a jump opens it for as long as you
 // hold. drop lets go of a rope, a wall or the leaf.
+const chest = (s) => s.y + (s.mode === "climb" ? HALFWAY : 0.36), GUIDED = new Set(["mantle", "zip", "row"]);
 export function step(s, u, dt, env, T = TUNE) {
+  const { x, y, z, mode } = s, c = chest(s); move(s, u, dt, env, T);
+  if (GUIDED.has(mode) || GUIDED.has(s.mode)) return;
+  // Nobody passes through a surface from its outside. Coming out of one is always allowed.
+  const e = chest(s), dx = s.x - x, dy = e - c, dz = s.z - z, l = Math.hypot(dx, dy, dz); if (l < 1e-5) return;
+  const hit = env.col.ray(x, c, z, dx / l, dy / l, dz / l, l, false);
+  if (!hit || hit.back) return;
+  s.x = x; s.z = z; s.y = c - (chest(s) - s.y); s.vx = s.vy = s.vz = 0; if (s.w) s.w = [0, 0, 0]; s.leap = 0;
+}
+function move(s, u, dt, env, T) {
   const { col } = env;
   s.events.length = 0;
   s.release -= dt;

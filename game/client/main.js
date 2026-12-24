@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { createBody, step, headroom, DT } from "../shared/controller.js";
+import { Watch, outside } from "../shared/free.js";
 import { growWorld, newSeed, fingerprint, VERSION } from "../shared/world.js";
 import { realmOf } from "../shared/realm.js";
 import { aged } from "./device.js";
@@ -146,7 +147,11 @@ async function share(seed, b) {
 }
 // Begin by looking out over the lake and the mountains.
 const facing = (s) => ({ ...s, yaw: Math.atan2(world.lake.x - s.x, world.lake.z - s.z) });
+const watch = new Watch(); let freed = -99;
+// Out of whatever they are stuck in, onto the nearest open ground
+function setFree(at) { if (tucked) link.send({ type: "untuck" }), (tucked = false); low = false; spawnAt({ ...at, yaw: body.yaw }); freed = now; sound.play("land"); }
 function spawnAt(s) {
+  watch.reset();
   body = createBody(s); prev = { x: s.x, y: s.y, z: s.z, yaw: body.yaw };
   emote = 0; low = false; camYaw = s.yaw ?? camYaw; camPitch = 0.2; blocked = false; pivot.set(s.x, s.y + 1.1, s.z); snaps.length = 0; stage.fresh = true;
 }
@@ -334,7 +339,7 @@ async function checkRoom() {
   if (q.ok) say_(`Ready. A test visitor found this room and got in, in ${(q.ms / 1000).toFixed(1)} seconds.`, "good");
   else (say_(q.stage === "service" ? "This network cannot reach the introduction service, so friends cannot find you. Try another network or a phone hotspot." : q.stage === "room" ? "Friends cannot find this room yet. Trying again…" : "Friends can find this room, but this network blocks direct connections. Try another network or a phone hotspot.", "bad"), q.stage === "room" && (link.renew?.(), setTimeout(() => mine === checking && checkRoom(), 4000)));
 }
-function openMenu(to) { for (const t of ["game", "you", "lands"]) $("menu").querySelector(`[data-tab="${t}"]`).hidden = !link; $("quit").hidden = !link; $("unstick").hidden = !link || !!lessons; $("resume").textContent = link ? "Back to the game" : "Back"; if (!link) ($("where").textContent = "Thistle"), (to = ["how", "set"].includes(to) ? to : "how"); closeMap(); menuOpen = true; input.active = false; input.down.clear(); document.exitPointerLock?.(); $("menu").hidden = false; show(to || tab); }
+function openMenu(to) { for (const t of ["game", "you", "lands"]) $("menu").querySelector(`[data-tab="${t}"]`).hidden = !link; $("quit").hidden = !link; $("unstick").hidden = !link; $("resume").textContent = link ? "Back to the game" : "Back"; if (!link) ($("where").textContent = "Thistle"), (to = ["how", "set"].includes(to) ? to : "how"); closeMap(); menuOpen = true; input.active = false; input.down.clear(); document.exitPointerLock?.(); $("menu").hidden = false; show(to || tab); }
 function closeMenu() { menuOpen = false; input.catching = null; $("menu").hidden = true; input.active = !!link; if (link && !mapOpen) (input.lock(), $("c").focus({ preventScroll: true })); }
 function show(to) { tab = to; for (const b of $("menu").querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", b.dataset.tab === to); for (const s of $("menu").querySelectorAll("[data-page]")) s.hidden = s.dataset.page !== to; if (to === "how") drawControls(); refresh(); }
 $("menu").querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => show(b.dataset.tab)));
@@ -501,6 +506,8 @@ function simulate(dt) {
     if (locked()) continue;
     step(body, { x: still ? 0 : s * f - c * r, z: still ? 0 : c * f + s * r, f, r, crouch: under() || low, crouchPressed: dive, dropPressed: let_go, sprint: !frozen && input.is("drop"), jump: !frozen && !tucked && input.is("jump"), jumpPressed: jump }, DT, env, T);
     heard.push(...body.events); jump = let_go = dive = false;
+    const at = watch.tick(body, world, env, !frozen && (f || r || input.is("jump")), !tucked && !helping && carry !== "boat", T);
+    if (at) { setFree(at); toast("You were stuck, so you were moved to open ground close by", 4); break; }
   }
   if (jump) input.hits.add("jump"); // a press that lands between fixed steps must not be lost
   if (let_go) input.hits.add("drop"); if (dive) diveT = 1;
@@ -789,7 +796,11 @@ function leave(why = "") {
 for (const k of ["host", "solo", "learn", "daily"]) $(k).onclick = () => enter(k);
 $("title").querySelector("form").onsubmit = (e) => (e.preventDefault(), enter("join"));
 $("prev").onclick = () => pick(stats().kind - 1); $("next").onclick = () => pick(stats().kind + 1);
-$("resume").onclick = closeMenu; $("quit").onclick = () => leave(); $("unstick").onclick = () => (closeMenu(), link.send({ type: "unstick" }));
+$("resume").onclick = closeMenu; $("quit").onclick = () => leave(); $("unstick").onclick = () => {
+  closeMenu(); const again = now - freed < 60, at = !again && outside(world, { col, water: world.water, ropes: world.ropes, updrafts: world.updrafts, limit: world.limit, ring: room.phase === "tag" ? room.ring : null }, body, watch.trail);
+  if (at) return setFree(at), void toast("You are on open ground close by. Still stuck? Press it again to go to a campfire.", 6);
+  link.send({ type: "unstick" });
+};
 $("copy").onclick = async () => { try { await navigator.clipboard.writeText($("link").value); $("copy").textContent = "Copied"; } catch { $("link").select(); $("copy").textContent = "Press Cmd or Ctrl+C"; } setTimeout(() => ($("copy").textContent = "Copy link"), 1800); };
 const settings = (seed, mode) => link.send({ type: "settings", seed, mode, hide: +$("hidet").value, seek: +$("seekt").value, tag: +$("tagt").value, clues: $("clues").value, even: $("even").checked });
 $("even").onchange = $("hidet").onchange = $("seekt").onchange = $("tagt").onchange = $("clues").onchange = () => settings();
