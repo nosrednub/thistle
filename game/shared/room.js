@@ -8,28 +8,15 @@
 // rumour: a circle on the map that closes in as time passes. Outlast the clock and you win.
 // Tag: a smaller ring, everyone in plain sight, get rid of "it".
 import { makeWorld, newSeed, stream } from "./world.js";
+import { within, lodge, shelter, leaning, lying, doorway, at as beside, facing, grips, DRAUGHT } from "./things.js";
 
-export const DEN = 12, SLIP = 60, FROST = 75, FIND_RANGE = 1.8, TAG_RANGE = 1.6, ARM_RANGE = 3.4, LIFT_RANGE = 1.7;
+export const DEN = 12, SLIP = 60, FROST = 75, FIND_RANGE = 1.8, TAG_RANGE = 1.6, ARM_RANGE = 3.4;
 export const HEAT = [420, 260, 160, 90, 45, 20]; // metres; closer than each is one step warmer
 const SEARCH = 0.8, SENSE = 3, CHEST = 0.7, PRINTS = 80, SIGHT = 190, RUMOUR = 40;
 export const DEFAULTS = { mode: "hide", hide: 120, seek: 600, tag: 240 };
 export const CHARMS = { frost: ["Frost", "Ember"], echo: ["Echo", "Owl"], feather: ["Feather", "Gust"] };
 const { hypot, min, max, round, PI } = Math, far = (a, b) => hypot(a.x - b.x, a.y - b.y, a.z - b.z), flat = (a, b) => hypot(a.x - b.x, a.z - b.z), num = (v, lo, hi, d) => (Number.isFinite(v) ? min(hi, max(lo, v)) : d);
-// The thing you would pick up from here. The page uses the same rule to offer it.
-export function within(s, items) {
-  let best = LIFT_RANGE, it = null;
-  for (const q of items) {
-    if (q.by != null || q.gone || Math.abs(q.y - s.y) > 1.6 || Math.abs(q.x - s.x) > 3) continue;
-    const l = flat(q, s) || 1, d = l - 0.35 * max(0, ((q.x - s.x) * Math.sin(s.yaw) + (q.z - s.z) * Math.cos(s.yaw)) / l);
-    if (d < best) (best = d), (it = q);
-  }
-  return it;
-}
-// Loose things are solid wherever they stand.
-export function lodge(world, col, q) {
-  const k = world.kit[q.kind]?.[0];
-  if (q.by != null || q.gone || !k?.shape) col.unset(q.id); else col.set(q.id, k.shape, q.x, q.y, q.z, q.yaw);
-}
+export { within, lodge };
 
 export class Room {
   // grow(seed): a world, or a promise of one. daily: the same three critters for everyone.
@@ -55,12 +42,12 @@ export class Room {
     this.all({ type: "room", phase: this.phase, left, host: this.host, settings: this.settings, round: this.round, ring: this.ring, players: [...this.players.values()].map(({ id, name, color, look, kind, role, tucked, bot, score, it }) => ({ id, name, color, look, kind, role, ready: this.phase === "hide" && tucked, bot, score, it: round(it || 0) })) });
   }
   // Others are told a thing is gone, never who has it.
-  show(q) { const { id, kind, x, y, z, yaw } = q, r = (v) => round(v * 100) / 100; return q.by == null ? { id, kind, x: r(x), y: r(y), z: r(z), yaw: r(yaw) } : { id, kind, gone: true }; }
+  show(q) { const { id, kind, x, y, z, yaw, open, tilt } = q, r = (v) => round(v * 100) / 100; return q.by == null ? { id, kind, x: r(x), y: r(y), z: r(z), yaw: r(yaw), ...(open == null ? null : { open }), ...(tilt == null ? null : { tilt: r(tilt) }) } : { id, kind, gone: true }; }
   loose(...list) { for (const q of list) q.moved = true; this.all({ type: "items", items: list.map((q) => this.show(q)) }, (p) => this.away(p)); }
   charms() { return this.taken.map((t) => (t > this.time ? 1 : 0)).join(""); }
   you(p) {
     if (p.bot) return;
-    this.send(p.id, { type: "you", kind: p.item == null ? null : this.items[p.item].kind, tucked: p.tucked, acorns: p.acorns, charms: p.charms, slips: p.slips, slip: max(0, p.slip - this.time), frost: max(0, p.frost - this.time), den: p.den && this.phase === "seek" && p.role === "hider" ? p.den : null, x: p.s.x, y: p.s.y, z: p.s.z });
+    this.send(p.id, { type: "you", kind: p.item == null ? null : this.items[p.item].kind, tucked: p.tucked, acorns: p.acorns, charms: p.charms, slips: p.slips, slip: max(0, p.slip - this.time), frost: max(0, p.frost - this.time), den: p.den && this.phase === "seek" && p.role === "hider" ? p.den : null, x: p.s.x, y: p.s.y, z: p.s.z, yaw: p.s.yaw });
   }
   fresh() { return { item: null, tucked: false, acorns: 3, charms: { frost: 1, echo: 0, feather: 0 }, slips: 1, slip: 0, frost: 0, den: null, wary: 0, pulse: 1, last: null, found: {}, cool: {}, hidden: 0, foundBy: null, it: 0, held: 0, safe: 0, rumour: null, moved: this.time }; }
   join(id, name, look = 0, kind = 0) {
@@ -226,6 +213,7 @@ export class Room {
         return this.roster();
       }
     }
+    if (m.type === "door" && p.role !== "found" && this.phase !== "load" && !this.away(p)) return this.swing(p, m.id, m.shut === true);
     if (p.role === "found" || this.phase === "load" || this.phase === "tag" || this.away(p)) return void (m.type === "lunge" && p.role === "it" && (p.lunge = this.time + 0.4));
     if (m.type === "lift") return this.lift(p);
     if (m.type === "drop") return this.setDown(p);
@@ -236,7 +224,16 @@ export class Room {
     else if (m.type === "throw") this.throw(p, +m.yaw, +m.pitch);
     else if (m.type === "slip") this.slipAway(p);
   }
+  // A door swings away from you as you walk into it, and can be shut again behind you. Both are heard.
+  swing(p, id, shut) {
+    const q = this.items[id]; if (!Number.isInteger(id) || q?.kind !== "door" || !!q.open !== shut || !beside(q, p.s, 3)) return;
+    if (shut && [...this.players.values()].some((o) => { const f = facing(q, o.s); return Math.abs(f.off) < 0.42 && Math.abs(f.side) < 1 && Math.abs(f.up) < 1.5; })) return this.send(p.id, { type: "event", kind: "noroom", door: true });
+    q.open = shut ? 0 : facing(q, p.s).off > 0 ? 1 : -1;
+    lodge(this.world, this.col, q); this.loose(q);
+    this.noise({ ...doorway(q), y: q.y + 1 }, "door", 42, p.id);
+  }
   tuck(p, on) {
+    if (on && p.item != null && !shelter(this.items[p.item].kind)) return;
     p.tucked = on; p.since = this.time;
     if (p.s.mode !== "climb") p.s.h = on ? 0.72 : 1.25;
     this.you(p);
@@ -245,11 +242,16 @@ export class Room {
   lift(p) {
     if (p.item != null || p.s.mode === "climb" || p.s.mode === "zip") return;
     const q = within(p.s, this.items);
-    if (!q || !this.world.col.clear(p.s.x, p.s.y + CHEST, p.s.z, q.x, q.y + 0.6, q.z)) return;
+    if (!q || !this.near(p.s, q)) return;
     p.tucked = false; q.by = p.id; p.item = q.id;
+    if (q.kind === "boat") p.s = { ...p.s, x: q.x, z: q.z, yaw: q.yaw, y: q.y + 0.45, mode: "row", vx: 0, vy: 0, vz: 0 };
+    // Whatever was stacked on it comes down too.
+    for (const o of this.items) if (o !== q && o.by == null && shelter(o.kind) && flat(o, q) < 1 && o.y > q.y + 0.3 && o.y < q.y + 4) o.moved = true;
     lodge(this.world, this.col, q);
     this.loose(q); this.settle(); this.you(p);
   }
+  // No reaching through walls: some part of it has to be in plain view.
+  near(s, q) { return grips(q).some((g) => flat(g, s) < 2.6 && this.world.col.clear(s.x, s.y + CHEST, s.z, g.x, g.y + 0.6, g.z)); }
   // Somewhere just ahead, on top of whatever is there.
   clearing(p) {
     const s = p.s;
@@ -264,16 +266,23 @@ export class Room {
   }
   setDown(p) {
     if (p.item == null) return;
-    const at = this.clearing(p);
+    const at = this.rest(p);
     if (!at) return this.send(p.id, { type: "event", kind: "noroom" });
     this.leaveIt(p, this.items[p.item], at); this.you(p);
   }
+  // Where what you hold would go: a boat stays afloat, a ladder leans on the wall ahead.
+  rest(p) {
+    const { kind } = this.items[p.item], s = p.s;
+    if (kind === "boat") return { x: s.x, y: this.world.water(s.x, s.z) - DRAUGHT, z: s.z, yaw: s.yaw };
+    const up = kind === "ladder" && leaning(this.world.col, s); if (up) return up;
+    const at = this.clearing(p); return at && kind === "ladder" ? lying(this.world.col, at) : at;
+  }
   leaveIt(p, q, at) { Object.assign(q, at, { by: null }); p.item = null; p.tucked = false; lodge(this.world, this.col, q); this.loose(q); }
-  letGo(p) { if (p.item == null) return; this.leaveIt(p, this.items[p.item], this.clearing(p) || { x: p.s.x, y: p.s.y, z: p.s.z, yaw: p.s.yaw }); this.settle(); }
+  letGo(p) { if (p.item == null) return; this.leaveIt(p, this.items[p.item], this.rest(p) || { x: p.s.x, y: p.s.y, z: p.s.z, yaw: p.s.yaw, ...(this.items[p.item].kind === "ladder" ? { tilt: PI / 2 } : null) }); this.settle(); }
   // Anything whose support has gone comes down.
   settle() {
     const moved = [];
-    for (const q of this.items.filter((q) => q.by == null && q.moved).sort((a, b) => a.y - b.y)) {
+    for (const q of this.items.filter((q) => q.by == null && q.moved && shelter(q.kind)).sort((a, b) => a.y - b.y)) {
       this.col.unset(q.id);
       const h = this.col.ray(q.x, q.y + 0.3, q.z, 0, -1, 0, 40);
       if (h && q.y - h.y > 0.06) (q.y = h.y), moved.push(q);

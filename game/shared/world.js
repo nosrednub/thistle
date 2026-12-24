@@ -3,18 +3,19 @@
 import { Collider, Shape } from "./collide.js";
 import { makeLand, at, N, S, HALF, REGIONS } from "./land.js";
 import { MAKE, make } from "./kinds.js";
+import { leaning } from "./things.js";
 import { stream, Noise, clamp, mix, smooth } from "./num.js";
 export { stream, N, S, HALF, REGIONS };
-export const VERSION = 4, LOW = 0.72, TALL = 1.25;
+export const VERSION = 6, LOW = 0.72, TALL = 1.25;
 const { sin, cos, PI, hypot, floor } = Math, far = (a, b) => hypot(a.x - b.x, a.z - b.z);
 const FIRST = ["Whisper", "Amber", "Thistle", "Hollow", "Moon", "Bramble", "Fern", "Ember", "Willow", "Silver", "Honey", "Raven", "Clover", "Mist", "Starling", "Juniper"], LAST = ["isle", "reach", "haven", "mere", "holm", "wold", "crest", "vale", "shore", "wick", "rock", "wind"];
 export const newSeed = (rng = Math.random) => { const p = (a) => a[floor(rng() * a.length)]; return `${p(FIRST)}${p(LAST)} ${floor(rng() * 900) + 100}`; };
 export const MOODS = [
-  { name: "Golden evening", sun: [0.72, 0.3, 0.42], light: 0xffc98a, power: 4.4, sky: [0x4f86bd, 0xffd8a0], fog: 0xf0c795, ground: 0x7a6a50, fill: 1.0 },
-  { name: "Bright morning", sun: [0.45, 0.72, -0.5], light: 0xfff0d2, power: 4.6, sky: [0x3f86cf, 0xd6ecf5], fog: 0xc6dfe8, ground: 0x6f7a55, fill: 1.15 },
-  { name: "Rosy dawn", sun: [-0.7, 0.28, 0.5], light: 0xffb9a0, power: 4.0, sky: [0x6d83c4, 0xffcdbb], fog: 0xeebdb8, ground: 0x75606a, fill: 1.05 },
-  { name: "Moonlit night", sun: [-0.4, 0.66, 0.5], light: 0xa9c9ff, power: 2.1, sky: [0x0d1a3c, 0x35608f], fog: 0x2b4b70, ground: 0x26364a, fill: 1.5, night: true },
-  { name: "After the rain", sun: [0.5, 0.5, 0.65], light: 0xfff3cf, power: 3.8, sky: [0x6b93ad, 0xe0ead9], fog: 0xc3d3cb, ground: 0x5d6d50, fill: 1.25 },
+  { name: "Golden evening", sun: [0.74, 0.36, 0.42], light: 0xffc68c, power: 5.8, sky: [0x4a7cb4, 0xf2cda4], fog: 0xd9bf9c, far: 0x9aa9b4, ground: 0x5a5138, fill: 0.95, gain: 2.05 },
+  { name: "Bright morning", sun: [0.45, 0.62, -0.5], light: 0xffe4be, power: 5.0, sky: [0x4d6f90, 0xc4cdcc], fog: 0xbfc4bb, far: 0x8c9fab, ground: 0x565a3c, fill: 0.85, gain: 1.36 },
+  { name: "Rosy dawn", sun: [-0.7, 0.32, 0.5], light: 0xffc2a6, power: 4.8, sky: [0x5b7ab4, 0xf0b8a2], fog: 0xd8b3a6, far: 0x9fa3b8, ground: 0x594b42, fill: 0.95, gain: 2.05 },
+  { name: "Moonlit night", sun: [-0.4, 0.66, 0.5], light: 0xa9c9ff, power: 1.9, sky: [0x101d3a, 0x37587d], fog: 0x2d4560, far: 0x223850, ground: 0x1c2630, fill: 1.1, gain: 1.7, night: true },
+  { name: "After the rain", sun: [0.5, 0.5, 0.65], light: 0xfff0d2, power: 4.0, sky: [0x5c7a8d, 0xc6d1ca], fog: 0xb9c4bd, far: 0x93a4a8, ground: 0x4c5238, fill: 1, gain: 1.6 },
 ];
 // What stands where. Regions listed in "in"; r is the level ground it needs.
 const WANTS = [
@@ -32,7 +33,9 @@ const WANTS = [
   ...[["peaks"], ["mesa"], ["blossom"], ["coast"], ["deepwood"]].map((q, i) => ({ id: "camp" + i, kind: "camp", in: q, r: 7, label: "A camp" })),
   ...Array.from({ length: 11 }, (_, i) => ({ id: "pile" + i, kind: "pile", in: [], r: 6, loose: false, trail: false, gap: 6 })),
 ];
-const EACH = { cottage: 5, burrow: 2, cave: 3, boulder: 6, pile: 3, mushroom: 6, oak: 4, pine: 4, birch: 3, willow: 2, palm: 2, snag: 2, log: 3, treehouse: 2, elder: 2, arch: 2, spires: 2, hay: 2 };
+// Red rock belongs to the red country: the last few shapes of each kind are cut from it
+const stone = (kind, v, grey, all) => (kind === "mesa" ? grey + (v % (all - grey)) : v % grey);
+const EACH = { cottage: 5, burrow: 2, cave: 3, boulder: 6, pile: 3, scar: 6, mushroom: 6, oak: 4, pine: 4, birch: 3, willow: 2, palm: 2, snag: 2, log: 3, treehouse: 2, elder: 2, arch: 2, spires: 2, hay: 2 };
 // trees per region: [kind, how often], and spacing in metres
 const FLORA = {
   deepwood: { gap: 6.2, fill: 0.86, mix: [["oak", 5], ["pine", 4], ["snag", 0.5], ["log", 0.35], ["bush", 3], ["boulder", 0.4]] }, birch: { gap: 6.8, fill: 0.66, mix: [["birch", 7], ["bush", 2], ["log", 0.25], ["boulder", 0.4]] },
@@ -44,12 +47,12 @@ const GRASS = { vale: 1, heath: 0.8, birch: 0.75, blossom: 0.85, deepwood: 0.42,
 
 export function* growWorld(seed) {
   seed = String(seed);
-  const r = stream(seed, "world"), land = yield* makeLand(seed, WANTS.map((q) => ({ ...q }))), { h, wet, path, biome, regions, lake } = land, n = new Noise(seed, "plants"), mood = MOODS[r.int(MOODS.length)];
+  const r = stream(seed, "world"), land = yield* makeLand(seed, WANTS.map((q) => ({ ...q }))), { h, wet, path, biome, regions, lake } = land, n = new Noise(seed, "plants"), mood = MOODS[[0, 0, 0, 1, 1, 1, 2, 2, 4, 4, 3][r.int(11)]];
   // ---- One of each thing, then a few variations of the common ones
   const kit = {}; let done = 0;
   for (const kind in MAKE) { kit[kind] = []; for (let v = 0; v < (EACH[kind] || (kind === "tower" ? 3 : 1)); v++) { const q = make(kind, seed, v); q.id = kind + v; if (!q.soft) { const y = q.mesh.pos; q.shape = new Shape(y, q.mesh.idx, q.bounce ? (i, ny) => q.bounce(y[i * 3 + 1], ny) : null); } kit[kind].push(q); } yield 0.78 + (++done / Object.keys(MAKE).length) * 0.14; }
   const col = new Collider(h, N, S), things = [], spots = [], lights = [], anchors = [], spins = [], places = [], items = [], ropes = [], height = (x, z) => col.height(x, z);
-  const turn = (q, p) => { const c = cos(q.yaw), s = sin(q.yaw); return { x: q.x + (p.x * c + p.z * s) * q.s, y: q.y + p.y * q.s, z: q.z + (p.z * c - p.x * s) * q.s }; };
+  const goods = stream(seed, "goods"), turn = (q, p) => { const c = cos(q.yaw), s = sin(q.yaw); return { x: q.x + (p.x * c + p.z * s) * q.s, y: q.y + p.y * q.s, z: q.z + (p.z * c - p.x * s) * q.s }; };
   const put = (kind, v, x, y, z, yaw = 0, s = 1, at = null) => {
     const list = kit[kind], k = list[((v % list.length) + list.length) % list.length], q = { k, x, y, z, yaw, s, at };
     things.push(q); if (k.shape) q.body = col.add(k.shape, x, y, z, yaw, s);
@@ -57,6 +60,8 @@ export function* growWorld(seed) {
     for (const p of k.lights) lights.push({ ...turn(q, p), c: p.c, r: p.r * s });
     for (const p of k.anchor || []) anchors.push({ ...turn(q, p), q, kind });
     if (k.spin) spins.push({ mesh: k.spin.mesh, ...turn(q, k.spin), yaw });
+    for (const p of k.doors || []) items.push({ id: items.length, kind: "door", ...turn(q, p), yaw, s: p.s || 1, open: goods.next() < 0.35 ? (goods.next() < 0.5 ? 1 : -1) : 0 });
+    for (const p of k.climb || []) { const [a, b] = [p.a, p.b].map(([x, y, z]) => turn(q, { x, y, z })); ropes.push({ a: xyz(a), b: xyz(b), sag: 0, steep: true, fast: true, bare: true, face: [sin(yaw + p.face), cos(yaw + p.face)] }); }
     if (k.ladder) { const a = turn(q, { x: k.ladder.x, z: k.ladder.z, y: k.ladder.y1 }), y0 = height(a.x, a.z) + 0.3; ropes.push({ a: { x: a.x, y: y0, z: a.z }, b: a, sag: 0, steep: true }); }
     return q;
   };
@@ -71,14 +76,27 @@ export function* growWorld(seed) {
       for (let i = 0; i < (big ? 6 : 2); i++) { const a = yaw + 0.45 + (i / (big ? 6 : 2)) * 2 * PI, d = R * 0.62; put("post", 0, x + sin(a) * d, height(x + sin(a) * d, z + cos(a) * d), z + cos(a) * d, r.next() * 6, 1, q); }
       for (let i = 0; i < (big ? 14 : 5); i++) { const a = r.next() * 6.28, d = R * r.range(1.42, 1.62), u = x + sin(a) * d, v = z + cos(a) * d; if (path[idx(u, v)] < 0.2) put("fence", 0, u, height(u, v), v, a, 1); }
       for (let i = 0; i < 3; i++) { const a = r.next() * 6.28, d = R * 1.35, u = x + sin(a) * d, v = z + cos(a) * d; if (!col.touches(u, height(u, v) + 1, v, 2)) put("hay", i, u, height(u, v), v, r.next() * 6, 1, q); }
-      litter(q, R * 0.75, big ? 14 : 6);
+      litter(q, R * 0.75, big ? 6 : 3);
     } else if (q.kind === "camp") { put("tent", 0, x, y, z, yaw, 1, q); put("tent", 0, x + sin(yaw + 2.2) * 5, height(x + sin(yaw + 2.2) * 5, z + cos(yaw + 2.2) * 5), z + cos(yaw + 2.2) * 5, yaw - 0.8, 1, q); litter(q, 5.6, 4); }
-    else if (q.kind === "lodge") { put("cottage", q.v, x, y, z, yaw, 1, q); litter(q, 7.2, 4); }
-    else { put(q.kind, q.v ?? r.int(9), x, y, z, yaw, q.kind === "pile" ? r.range(0.85, 1.25) : q.kind === "elder" && q.isle != null ? 0.86 : 1, q); if (["tower", "ruin", "burrow", "wreck"].includes(q.kind)) litter(q, q.r * 0.95, 3); }
+    else if (q.kind === "lodge") { put("cottage", q.v, x, y, z, yaw, 1, q); litter(q, 7.2, 2); }
+    else { put(q.kind, q.kind === "pile" ? stone(land.regionAt?.(x, z).kind ?? regions[biome[idx(x, z)]].kind, r.int(9), 2, 3) : q.v ?? r.int(9), x, y, z, yaw, q.kind === "pile" ? r.range(0.85, 1.25) : q.kind === "elder" && q.isle != null ? 0.86 : 1, q); if (["tower", "ruin", "burrow", "wreck"].includes(q.kind)) litter(q, q.r * 0.95, 3); }
   }
   for (const b of land.bridges) put("bridge", 0, b.x, b.y + 0.55, b.z, b.yaw, 1);
-  // Boats and jetties around the lake
-  for (let i = 0; i < 7; i++) { const a = r.next() * 6.28; for (let d = lake.r - 40; d < lake.r + 40; d += 1.5) { const x = lake.x + cos(a) * d, z = lake.z + sin(a) * d; if (height(x, z) > lake.y - 0.1) { put("boat", 0, x, height(x, z) + 0.05, z, r.next() * 6, 1); break; } } }
+  // Jetties with a boat alongside, on the lake, its isles and the sea shore
+  const landing = (x0, z0, ux, uz, far_, y, deck = true) => {
+    for (let d = 0, was = false; d < far_; d += 1) {
+      const x = x0 + ux * d, z = z0 + uz * d, wetHere = height(x, z) < y - 0.2; if (!wetHere) { was = true; continue; } if (!was) continue; was = false;
+      const at = (l, o) => ({ x: x + ux * l + uz * o, z: z + uz * l - ux * o }), l0 = deck ? 6.2 : 3.4, o = deck ? 2 : 0;
+      if ([-2.2, 0, 2.2].some((l) => { const p = at(l0 + l, o); return height(p.x, p.z) > y - (deck ? 0.75 : 0.5) || col.touches(p.x, y + 0.5, p.z, 1); }) || [0, 3, 6, 8].some((l) => { const p = at(l, 0); return col.touches(p.x, y + 1.3, p.z, 0.8); }) || land.bridges.some((b) => far(b, { x, z }) < 26)) continue;
+      const yaw = Math.atan2(ux, uz), p = at(l0, o); if (deck) put("jetty", 0, x, y, z, yaw, 1); items.push({ id: items.length, kind: "boat", x: p.x, y: y - 0.35, z: p.z, yaw: deck ? yaw : yaw + goods.range(-0.5, 0.5) }); return true;
+    }
+    return false;
+  };
+  for (let i = 0, n = 0, a0 = goods.next() * 6.28; i < 24 && n < 4; i++) { const a = a0 + (i % 4) * (PI / 2) + floor(i / 4) * 0.26, d = lake.r + 45; if (landing(lake.x + cos(a) * d, lake.z + sin(a) * d, -cos(a), -sin(a), 90, lake.y)) n++; }
+  for (const q of land.isles) for (let i = 0, a0 = goods.next() * 6.28; i < 8; i++) { const a = a0 + i * 0.785; if (landing(q.x, q.z, cos(a), sin(a), 70, lake.y, false)) break; }
+  for (let i = 0, n = 0, a0 = goods.next() * 6.28; i < 40 && n < 4; i++) { const a = a0 + (i % 4) * (PI / 2) + floor(i / 4) * 0.155; if (landing(cos(a) * 330, sin(a) * 330, cos(a), sin(a), 160, 0)) n++; }
+  // Old boats pulled up on the grass
+  for (let i = 0; i < 7; i++) { const a = r.next() * 6.28; for (let d = lake.r - 40; d < lake.r + 40; d += 1.5) { const x = lake.x + cos(a) * d, z = lake.z + sin(a) * d; if (height(x, z) > lake.y - 0.1) { const up = height(x, z) < lake.y + 1 && col.slope(x, z)[1] > 0.85, turned = r.next() * 6; if (up) put("boat", 0, x, height(x, z) + 0.05, z, turned, 1); break; } } }
   // Floating rocks, high over the water and the woods
   const updrafts = [], isleAt = [[lake.x + lake.r * 0.3, lake.z - lake.r * 0.35], ...regions.filter((q) => ["glen", "blossom", "heath"].includes(q.kind)).slice(0, 3).map((q) => [q.x + r.range(-30, 30), q.z + r.range(-30, 30)])];
   isleAt.forEach(([x, z], i) => { let top = 0; for (let a = 0; a < 8; a++) top = Math.max(top, height(x + cos(a) * 12, z + sin(a) * 12)); const y = top + r.range(36, 48); put("isle", 0, x, y, z, r.next() * 6, r.range(0.9, 1.25), { label: "a floating isle" }); places.push({ name: ["The Drifting Isle", "Cloudstep", "Highmoss", "The Lost Garden"][i], x, y, z, kind: "isle" }); for (const s of [0, PI]) { const u = x + cos(s + i) * 19, v = z + sin(s + i) * 19; updrafts.push({ x: u, z: v, y: Math.max(height(u, v), wet[idx(u, v)], 0), r: 3.6, h: y + 11 }); } });
@@ -92,8 +110,20 @@ export function* growWorld(seed) {
   for (const a of anchors) { if (used(a) || (a.kind === "elder" && r.next() < 0.5)) continue; for (let t = 0; t < 14; t++) { const g = r.next() * 6.28, d = r.range(35, 105), b = mastNear(a.x + cos(g) * d, a.z + sin(g) * d, g + PI / 2); if (b && tie(a, b)) break; } }
   for (let t = 0, made = 0; t < 160 && made < 10; t++) { const g = r.next() * 6.28, x = r.range(-400, 400), z = r.range(-400, 400), d = r.range(45, 130); if (height(x, z) < 12) continue; const a = mastNear(x, z, g), b = a && mastNear(x + cos(g) * d, z + sin(g) * d, g + PI); if (a && b && Math.abs(a.y - b.y) > 7 && tie(a, b)) made++; }
   yield 0.94;
+  // ---- Cliffs. Steep ground breaks open into buttresses and ledges; low outcrops show through the hills
+  const crags = stream(seed, "crags"), scars = [];
+  for (let j = -44; j <= 44; j++) for (let i = -44; i <= 44; i++) {
+    const x = (i + crags.range(-0.45, 0.45)) * 11, z = (j + crags.range(-0.45, 0.45)) * 11, roll = crags.next(), size = crags.next(), v = crags.int(12), y = height(x, z), k = idx(x, z); if (x * x + z * z > 490 * 490 || y < Math.max(0, wet[k]) + 1.5 || path[k] > 0.02) continue;
+    const E = 5, gx = (height(x + E, z) - height(x - E, z)) / (2 * E), gz = (height(x, z + E) - height(x, z - E)) / (2 * E), fall = hypot(gx, gz), g = regions[biome[k]].kind, sheer = fall > 0.78 && fall < 2.6 && roll < (g === "peaks" ? 0.5 : 0.85), knoll = !sheer && fall > 0.3 && roll < (g === "marsh" || g === "glen" ? 0.02 : 0.06);
+    if (!sheer && !knoll) continue; const s = sheer ? mix(0.95, 1.9, size) * (g === "peaks" ? 1.25 : 1) : mix(0.45, 0.85, size), R = 7 * s;
+    if (land.sites.some((q) => far(q, { x, z }) < q.r + R + 3) || scars.some((q) => far(q, { x, z }) < (q.s + s) * (sheer ? 4.6 : 7))) continue;
+    // Never across a trail or into water
+    let bad = false; for (let a = 0; a < 8 && !bad; a++) { const u = x + sin(a * 0.785) * R, w = z + cos(a * 0.785) * R, q = idx(u, w); bad = path[q] > 0.05 || height(u, w) < Math.max(0, wet[q]) + 0.4; } if (bad) continue;
+    const yaw = Math.atan2(-gx, -gz) + crags.range(-0.25, 0.25), list = kit.scar, k1 = list[stone(g, v, 4, 6)], q = { k: k1, x, y: y - (sheer ? 1.2 : 2.1) * s, z, yaw, s, g: biome[k], t: size, scar: true }; scars.push(q); q.body = col.add(k1.shape, q.x, q.y, q.z, yaw, s);
+  }
   // ---- Forests, scrub and scattered stone
-  const flora = [], bushes = [], blocked = (x, z, m) => land.sites.some((q) => far(q, { x, z }) < q.r * (q.kind === "village" || q.kind === "hamlet" ? 1.0 : 0.85) + m);
+  const lines = ropes.filter((q) => !q.steep).map((q) => ({ q, dx: q.b.x - q.a.x, dz: q.b.z - q.a.z })), under = (x, z, y, k, s) => lines.some(({ q, dx, dz }) => { const u = clamp(((x - q.a.x) * dx + (z - q.a.z) * dz) / (dx * dx + dz * dz), 0, 1), p = ropeAt(q, u); return hypot(p.x - x, p.z - z) < k.shape.r * s * 0.85 + 0.5 && y + k.shape.hi[1] * s > p.y - 2.3; });
+  const flora = scars.slice(), bushes = [], blocked = (x, z, m) => land.sites.some((q) => far(q, { x, z }) < q.r * (q.kind === "village" || q.kind === "hamlet" ? 1.0 : 0.85) + m);
   for (const g of regions) {
     const f = FLORA[g.kind], total = f.mix.reduce((a, q) => a + q[1], 0), m = Math.ceil(520 / f.gap), s = stream(seed, "flora", g.i);
     for (let i = -m; i <= m; i++) for (let j = -m; j <= m; j++) {
@@ -107,13 +137,26 @@ export function* growWorld(seed) {
       const wide = kind === "mushroom" ? 5 : kind === "log" ? 5 : 2.4; if (blocked(x, z, wide)) continue;
       const grow = { oak: mix(0.8, 1.55, size * size), pine: mix(0.75, 1.5, size), birch: mix(0.8, 1.25, size), mushroom: mix(0.8, 1.3, size), boulder: mix(0.5, 2.6, size ** 3), bush: mix(0.8, 1.5, size), log: 1, hay: 1 }[kind] ?? mix(0.85, 1.25, size), v = s.int(9);
       if (kind !== "bush" && (wide === 5 ? col.touches(x, y + 3.4, z, 2.6) : col.touches(x, y + 1.9, z, 1.1))) continue;
-      const list = kit[kind], q = { k: list[v % list.length], x, y: y - (kind === "boulder" ? 0.25 * grow : 0.05), z, yaw, s: grow, g: g.i, t: size };
+      // Nothing tall grows into a rope
+      if (kind !== "bush" && under(x, z, y, kit[kind][v % kit[kind].length], grow)) continue;
+      const list = kit[kind], q = { k: list[kind === "boulder" ? stone(g.kind, v, 4, 6) : v % list.length], x, y: y - (kind === "boulder" ? 0.25 * grow : 0.05), z, yaw, s: grow, g: g.i, t: size };
       flora.push(q); if (kind === "bush") bushes.push({ x, y, z, r: grow * 1.15 }); else q.body = col.add(q.k.shape, q.x, q.y, q.z, yaw, grow);
       if (q.k.spots.length && (kind === "log" || kind === "hay" || s.next() < 0.22)) for (const p of q.k.spots) spots.push({ ...turn(q, p), kind: p.kind, yaw, at: null, owner: kind });
       else if (kind === "bush" && s.next() < 0.06) spots.push({ x, y, z, kind: "bush", yaw, at: null, owner: "bush" });
     }
   }
+  // Goods stacked by doors and in corners, and ladders left leaning
+  for (const q of things.slice()) {
+    for (const p of q.k.stock || []) {
+      if (goods.next() > 0.78) continue; const { x, z } = turn(q, { x: p.x + goods.range(-0.12, 0.12), z: p.z + goods.range(-0.1, 0.1), y: 0 }), h = col.ray(x, q.y + 1.7, z, 0, -1, 0, 3.2); if (!h || h.ny < 0.8 || col.touches(x, h.y + 0.64, z, 0.55)) continue;
+      const kind = goods.pick(["crate", "crate", "barrel", "basket"]); drop(kind, x, z, q.yaw + goods.range(-0.3, 0.3), h.y);
+      if (p.two && kind === "crate" && goods.next() < p.two + 0.2 && !col.touches(x, h.y + 1.7, z, 0.55)) drop(goods.pick(["crate", "basket"]), x, z, q.yaw + goods.range(-0.4, 0.4), h.y + 1.065);
+    }
+    if (q.k.lean && goods.next() < 0.6) for (const p of q.k.lean) { const { x, z } = turn(q, { ...p, y: 0 }), at = leaning(col, { x, y: height(x, z), z, yaw: q.yaw + p.yaw }); if (at) { items.push({ id: items.length, kind: "ladder", ...at }); break; } }
+  }
   yield 0.97;
+  // Feet and cartwheels have worn the grass from the middle of a village
+  for (const q of land.sites) if (q.kind === "village" || q.kind === "hamlet") { const R = q.kind === "village" ? 13 : 7; for (let j = floor((q.z - R + HALF) / S); j <= (q.z + R + HALF) / S; j++) for (let i = floor((q.x - R + HALF) / S); i <= (q.x + R + HALF) / S; i++) { const d = hypot(i * S - HALF - q.x, j * S - HALF - q.z) + 5 * n.at(i / 2.3, j / 2.3); path[j * N + i] = Math.max(path[j * N + i], smooth(R, R * 0.45, d) * 0.92); } }
   // ---- Grass height in metres. Some of it is taller than a rabbit.
   const grass = new Float32Array(N * N);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = j * N + i, x = i * S - HALF, z = j * S - HALF, y = h[k]; if (y < Math.max(0, wet[k]) + 0.25 || y > 96) continue; const g = regions[biome[k]].kind, e = i && j && i < N - 1 && j < N - 1 ? Math.max(Math.abs(h[k + 1] - h[k - 1]), Math.abs(h[k + N] - h[k - N])) / 4 : 9; const thick = GRASS[g] + n.fbm(x / 24, z / 24, 2) * 0.6 - smooth(0.55, 0.95, e) - path[k] * 1.4 - (y < 3.4 && g !== "marsh" ? 1 : 0); if (thick <= 0.12) continue; const tall = smooth(0.16, 0.3, n.fbm(x / 38 + 70, z / 38, 2)) * (g === "marsh" ? 1.15 : g === "vale" || g === "heath" || g === "coast" ? 0.95 : 0.25); grass[k] = clamp(0.3 + thick * 0.28, 0.2, 0.6) + tall * 0.75; }
@@ -123,6 +166,10 @@ export function* growWorld(seed) {
 
   const w = { seed, mood, land, h, wet, path, biome, regions, lake, grass, col, kit, things, flora, bushes, lights, ropes, updrafts, spins, places, items, height, limit: 506,
     water: (x, z) => level(wet, h, x, z), regionAt: (x, z) => regions[biome[idx(x, z)]], grassAt: (x, z) => at(grass, x, z) };
+  // Every boat points at open water. One hemmed in by rocks is no use to anybody.
+  const open = (q, yaw) => { const y = w.water(q.x, q.z), sx = sin(yaw), sz = cos(yaw); for (let d = -1.6; d < 22; d += 1.2) { const x = q.x + sx * d, z = q.z + sz * d; if (Math.abs(w.water(x, z) - y) > 0.2 || y - height(x, z) < 0.5 || col.touches(x, y + 0.4, z, 0.8)) return false; } return true; };
+  for (const q of items) if (q.kind === "boat") { const turn = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8].find((k) => open(q, q.yaw + k * 0.3927)); if (turn == null) q.kind = null; else q.yaw += turn * 0.3927; }
+  w.items = items.filter((q) => q.kind); w.items.forEach((q, i) => (q.id = i));
   // ---- Keep only hiding places a curled-up body truly fits in
   w.spots = spots.map((s) => settle(col, s)).filter((s) => s && s.y > w.water(s.x, s.z) - 0.2);
   w.spots.forEach((s, i) => { s.id = i; s.region = w.regionAt(s.x, s.z).name; });
@@ -130,9 +177,12 @@ export function* growWorld(seed) {
   const s = stream(seed, "charms"), odd = s.shuffle(w.spots.filter((q) => !["bush", "tall grass"].includes(q.owner)).slice()), charms = [];
   for (const q of odd) if (charms.length < 34 && charms.every((o) => far(o, q) > 34)) charms.push({ x: q.x, y: q.y + 0.55, z: q.z, kind: ["frost", "echo", "feather"][charms.length % 3] });
   w.charms = charms;
-  // Everybody starts together, on the village green or the best level ground there is
-  const home = land.sites.find((q) => q.kind === "village") || land.sites.find((q) => q.kind === "hamlet") || land.sites[0]; w.home = home;
-  w.spawns = []; for (let ring = 4; w.spawns.length < 8 && ring < 40; ring += 1.6) for (let i = 0; i < 12 && w.spawns.length < 8; i++) { const a = i * 0.5236 + ring, x = home.x + sin(a) * ring, z = home.z + cos(a) * ring, y = height(x, z); if (col.touches(x, y + 0.75, z, 0.55) || w.spawns.some((q) => far(q, { x, z }) < 1.6)) continue; w.spawns.push({ x, y: y + 0.05, z, yaw: a }); }
+  // Everybody starts together, somewhere different on every island: a green, a camp, an old ruin
+  const starts = stream(seed, "home").shuffle(land.sites.filter((q) => ["village", "hamlet", "camp", "stones", "ruin", "lodge", "burrow", "tower"].includes(q.kind) && q.isle == null && q.y > 3)), gather = (home) => {
+    const out = []; for (let ring = home.kind === "village" || home.kind === "hamlet" ? 4 : home.r * 0.9; out.length < 8 && ring < 40; ring += 1.6) for (let i = 0; i < 12 && out.length < 8; i++) { const a = i * 0.5236 + ring, x = home.x + sin(a) * ring, z = home.z + cos(a) * ring, y = height(x, z); if (y < Math.max(0, wet[idx(x, z)]) + 0.5 || col.slope(x, z)[1] < 0.82 || col.touches(x, y + 0.75, z, 0.55) || !col.clear(x, y + 1, z, x, y + 9, z) || out.some((q) => far(q, { x, z }) < 1.6)) continue; out.push({ x, y: y + 0.05, z, yaw: a }); }
+    return out;
+  };
+  for (const q of [...starts, ...land.sites]) { w.home = q; w.spawns = gather(q); if (w.spawns.length === 8) break; }
   yield 1;
   return w;
 }

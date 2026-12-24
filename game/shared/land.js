@@ -16,6 +16,15 @@ export const REGIONS = {
   birch: { names: ["Silverleaf", "Paperbark Wood", "The Pale Grove", "Goldenbirch"], line: "Bright trees and long shadows." },
 };
 export const KINDS = Object.keys(REGIONS);
+// Kinds of island. "of" is the country around the rim; the lake's size and how far it strays from the middle follow.
+const LAYS = [
+  { name: "Lake country", of: ["peaks", "deepwood", "mesa", "marsh", "vale", "glen", "blossom", "coast"], lake: [108, 128], off: 40 },
+  { name: "Highlands", of: ["peaks", "peaks", "peaks", "deepwood", "vale", "heath", "coast", "glen"], lake: [88, 98], off: 85 },
+  { name: "Old forest", of: ["deepwood", "deepwood", "deepwood", "peaks", "vale", "marsh", "coast", "glen"], lake: [88, 104], off: 80 },
+  { name: "Canyon country", of: ["mesa", "mesa", "mesa", "peaks", "vale", "coast", "deepwood", "blossom"], lake: [88, 100], off: 80 },
+  { name: "Orchard isle", of: ["blossom", "blossom", "vale", "vale", "glen", "deepwood", "peaks", "coast"], lake: [92, 116], off: 70 },
+  { name: "Fenland", of: ["marsh", "marsh", "glen", "vale", "coast", "coast", "deepwood", "peaks"], lake: [112, 134], off: 60 },
+];
 
 class Heap {
   constructor() { this.a = []; }
@@ -39,11 +48,12 @@ function soften(p, times = 2) { for (let t = 0; t < times; t++) { const o = [p[0
 export function* makeLand(seed, wants) {
   const r = stream(seed, "land"), n = new Noise(seed, "hills"), warp = new Noise(seed, "warp"), h = new Float32Array(N * N), biome = new Uint8Array(N * N), turn = r.next() * 6.28318;
   // ---- Regions: a wheel of eight around the lake country
-  const outer = r.shuffle(["peaks", "deepwood", "mesa", "marsh", "vale", "glen", "blossom", "coast"]), regions = [];
+  // No two islands share a plan: some are mostly mountain, some forest, canyon, fen or orchard
+  const lay = r.pick(LAYS), outer = r.shuffle(lay.of.slice()), regions = [];
   outer.forEach((kind, i) => { const a = turn + (i / 8) * 6.28318 + r.range(-0.14, 0.14), d = r.range(285, 335); regions.push({ kind, x: cos(a) * d, z: sin(a) * d }); });
   r.shuffle(["birch", "heath", r.pick(["deepwood", "vale", "blossom"])]).forEach((kind, i) => { const a = turn + 0.5 + (i / 3) * 6.28318, d = r.range(150, 175); regions.push({ kind, x: cos(a) * d, z: sin(a) * d }); });
   regions.forEach((q, i) => { q.i = i; const used = regions.slice(0, i).map((o) => o.name); q.name = r.pick(REGIONS[q.kind].names.filter((t) => !used.includes(t))); });
-  const lake = { x: r.range(-50, 50), z: r.range(-50, 50), r: r.range(104, 122), y: 20 };
+  const la = r.next() * 6.28318, ld = r.range(0, lay.off), lake = { x: cos(la) * ld, z: sin(la) * ld, r: r.range(lay.lake[0], lay.lake[1]), y: 20 };
   const HILL = {
     vale: (x, z) => 18 + 13 * n.fbm(x / 120, z / 120, 3), heath: (x, z) => 27 + 15 * n.fbm(x / 95, z / 95, 4) + 8 * n.ridge(x / 160, z / 160, 3), birch: (x, z) => 27 + 24 * n.fbm(x / 105, z / 105, 4),
     deepwood: (x, z) => 24 + 30 * n.fbm(x / 115, z / 115, 5) + 10 * n.ridge(x / 90, z / 90, 3), marsh: (x, z) => 2.1 + 6 * n.fbm(x / 34, z / 34, 3),
@@ -67,9 +77,11 @@ export function* makeLand(seed, wants) {
     }
   }
   yield* erode(h, stream(seed, "rain"));
+  // Rain leaves the odd needle standing where all the ground beside it has gone: wear those down
+  for (let t = 0; t < 5; t++) for (let k = N + 1; k < N * N - N - 1; k++) { const near = (h[k - 1] + h[k + 1] + h[k - N] + h[k + N]) * 0.17 + (h[k - N - 1] + h[k - N + 1] + h[k + N - 1] + h[k + N + 1]) * 0.08, d = h[k] - near; if (d > 0.55) h[k] = near + 0.55 + (d - 0.55) * 0.12; else if (d < -0.8) h[k] = near - 0.8 + (d + 0.8) * 0.2; }
 
   // ---- The lake and its islands
-  const isles = Array.from({ length: 5 }, (_, i) => { const a = turn + (i / 5) * 6.28318 + r.range(-0.3, 0.3), d = i ? lake.r * r.range(0.42, 0.66) : 8; return { x: lake.x + cos(a) * d, z: lake.z + sin(a) * d, r: i ? r.range(15, 23) : 29, y: i ? r.range(4, 11) : 9 }; });
+  const isles = Array.from({ length: 5 }, (_, i) => { const a = turn + (i / 5) * 6.28318 + r.range(-0.3, 0.3), d = i ? lake.r * r.range(0.42, 0.66) : 8; return { x: lake.x + cos(a) * d, z: lake.z + sin(a) * d, r: (i ? r.range(15, 23) : 29) * min(1, lake.r / 108), y: i ? r.range(4, 11) : 9 }; });
   const wet = new Float32Array(N * N);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x = i * S - HALF, z = j * S - HALF, k = j * N + i, d = sqrt((x - lake.x) ** 2 + (z - lake.z) ** 2) + 26 * warp.fbm(x / 60, z / 60, 3);
@@ -157,7 +169,7 @@ export function* makeLand(seed, wants) {
     }
   }
   yield 0.78;
-  return { h, wet, path, biome, regions, lake, isles, rivers, sites, trails, bridges, bed, seed };
+  return { lay: lay.name, h, wet, path, biome, regions, lake, isles, rivers, sites, trails, bridges, bed, seed };
 }
 const T = new Float32Array(N * N), W = new Float32Array(N * N);
 export function at(h, x, z) { x = clamp((x + HALF) / S, 0, N - 1.001); z = clamp((z + HALF) / S, 0, N - 1.001); const i = floor(x), j = floor(z), u = x - i, v = z - j, k = j * N + i; return (h[k] * (1 - u) + h[k + 1] * u) * (1 - v) + (h[k + N] * (1 - u) + h[k + N + 1] * u) * v; }

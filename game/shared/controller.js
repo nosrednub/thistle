@@ -8,7 +8,7 @@ export const TUNE = {
   accel: 42, brake: 48, turnBrake: 74, airAccel: 17,
   jump: 8.6, gravityUp: 22, gravityDown: 31, gravityCut: 58,
   coyote: 0.11, buffer: 0.14,
-  climb: 3.3, leap: 8, wallKick: 6.6,
+  row: 7.5, climb: 3.3, leap: 8, wallKick: 6.6,
   slideFriction: 5.2, slideBoost: 1.6,
   glideFall: 1.75, glideSpeed: 12.5, bounce: 16.5, zip: 11, updraft: 9.5,
   climbDrain: 0.062, hangDrain: 0.004, glideDrain: 0.028, leapCost: 0.09, regen: 0.5,
@@ -302,8 +302,10 @@ function onRope(s, u, dt, T, col) {
   const q = s.rope, L = Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y, q.b.z - q.a.z), e = 0.5 / L;
   ropePoint(q, Math.max(0, q.u - e), P0); ropePoint(q, Math.min(1, q.u + e), P1);
   const l = Math.hypot(P1.x - P0.x, P1.y - P0.y, P1.z - P0.z) || 1, tx = (P1.x - P0.x) / l, ty = (P1.y - P0.y) / l, tz = (P1.z - P0.z) / l, h = Math.hypot(tx, tz);
-  const along = q.steep ? u.f * Math.sign(q.b.y - q.a.y) : h > 0.05 ? (u.x * tx + u.z * tz) / h : 0, dir = Math.abs(along) > 0.25 ? Math.sign(along) : 0, rise = dir * ty;
-  const top = !dir ? 0 : q.steep ? 3.1 : rise > 0 ? 3.9 - 2.2 * rise : 4.2 + 11 * -rise;
+  // Walking onto the top of one means down, until you let go of the stick.
+  const held = Math.hypot(u.x, u.z); if (held < 0.2 && Math.abs(u.f) < 0.2) q.down = false;
+  const along = q.down ? -held * Math.sign(q.b.y - q.a.y) : q.steep ? u.f * Math.sign(q.b.y - q.a.y) : h > 0.05 ? (u.x * tx + u.z * tz) / h : 0, dir = Math.abs(along) > 0.25 ? Math.sign(along) : 0, rise = dir * ty;
+  const top = !dir ? 0 : q.fast ? 4.6 : q.steep ? 3.1 : rise > 0 ? 3.9 - 2.2 * rise : 4.2 + 11 * -rise;
   q.v += (dir * Math.min(T.zip, top) * Math.min(1, Math.abs(along) * 1.3) - q.v) * (1 - Math.exp(-(dir ? (rise < 0 ? 2.2 : 7) : 8) * dt));
   q.u += (q.v * dt) / L;
   s.travel += Math.abs(q.v) * dt;
@@ -314,7 +316,7 @@ function onRope(s, u, dt, T, col) {
   // The body swings out behind the hands as it speeds up.
   s.x = P0.x; s.z = P0.z; s.y = P0.y - HANG; s.vx = tx * q.v; s.vy = ty * q.v; s.vz = tz * q.v;
   if (q.steep) { const k = Math.atan2(q.fx ?? 0, q.fz ?? 1); s.yaw = k; }
-  s.stamina = Math.min(1, s.stamina + (rise > 0 && dir ? -0.022 : 0.05) * dt);
+  s.stamina = Math.min(1, s.stamina + (rise > 0 && dir && !q.fast ? -0.022 : 0.05) * dt);
   // Feet find the ground where the rope runs low.
   const g = col.ray(s.x, s.y + 1.1, s.z, 0, -1, 0, 1.1);
   if (g && g.ny > WALK && dir && !q.steep && g.y > s.y + 0.4 && (dir > 0 ? q.u > 0.15 : q.u < 0.85) && fits(col, s.x, g.y + 0.03, s.z, LOW)) { s.y = g.y + 0.02; s.rope = null; s.ropeWait = 0.9; s.mode = "ground"; return; }
@@ -330,6 +332,8 @@ function onRope(s, u, dt, T, col) {
         if (v < score && fits(col, x, f.y + 0.04, z, STAND, 0.05)) (score = v), (best = f);
       }
       if (best) { const x = best.x - s.x, z = best.z - s.z, m = Math.hypot(x, z) || 1; s.mantle = { x0: s.x, y0: s.y, z0: s.z, x1: best.x, y1: best.y + 0.01, z1: best.z, t: 0, dx: x / m, dz: z / m, time: 0.42, exit: 1.5, vault: true }; s.mode = "mantle"; s.vx = s.vy = s.vz = 0; s.events.push("mantle"); return; }
+      // Nothing flat up there: carry on up the wall or the roof with bare paws.
+      if (q.steep && dir * (q.b.y - q.a.y) > 0 && !off) { s.release = 0; s.vy = 0; if (attach(s, col, q.fx ?? 0, q.fz ?? 1)) return; }
     }
     s.vy = u.jumpPressed ? T.jump * 0.8 : 0; s.vx = s.vx * 0.85 + (u.jumpPressed ? u.x * 3 : 0); s.vz = s.vz * 0.85 + (u.jumpPressed ? u.z * 3 : 0);
     s.cut = false;
@@ -351,22 +355,40 @@ export function nearRope(s, ropes, reach = 1.25) {
 function grabRope(s, u, env, wish) {
   if (s.ropeWait > 0 || s.release > 0) return false;
   const near = nearRope(s, env.ropes || []);
-  if (!near) return false;
-  const { q, u: at } = near, dx = q.b.x - q.a.x, dz = q.b.z - q.a.z, l = Math.hypot(dx, dz) || 1, along = (u.x * dx + u.z * dz) / l, air = s.mode === "air" || s.mode === "glide";
+  if (!near || (near.q.fast && wish < 0.3)) return false; // brushing past a ladder is not climbing it
+  let down = false; const { q, u: at } = near, dx = q.b.x - q.a.x, dz = q.b.z - q.a.z, l = Math.hypot(dx, dz) || 1, along = (u.x * dx + u.z * dz) / l, air = s.mode === "air" || s.mode === "glide";
   if (!air) {
     ropePoint(q, at, P0);
     const tx = P0.x - s.x, tz = P0.z - s.z, m = Math.hypot(tx, tz) || 1;
     // On foot: walk into a hanging rope, or walk along one that is within reach and leaving.
     if (q.steep ? m > 0.8 || (u.x * tx + u.z * tz) / m < 0.5 : !((at < 0.16 && along > 0.6) || (at > 0.84 && along < -0.6)) || wish < 0.5) return false;
-    if (q.steep) (q.fx = tx / m), (q.fz = tz / m);
+    if (q.steep) (q.fx = tx / m), (q.fz = tz / m), (down = at > 0.6);
   } else if (q.steep) { const m = Math.hypot(s.vx, s.vz); if (m > 0.5) (q.fx = s.vx / m), (q.fz = s.vz / m); else (q.fx = Math.sin(s.yaw)), (q.fz = Math.cos(s.yaw)); }
-  s.rope = { a: q.a, b: q.b, sag: q.sag, steep: q.steep, fx: q.fx, fz: q.fz, u: at, v: q.steep ? 0 : ((s.vx * dx + s.vz * dz) / l) * 0.7 };
+  if (q.face) [q.fx, q.fz] = q.face;
+  s.rope = { a: q.a, b: q.b, sag: q.sag, steep: q.steep, fast: q.fast, item: q.item, down, fx: q.fx, fz: q.fz, u: at, v: q.steep ? 0 : ((s.vx * dx + s.vz * dz) / l) * 0.7 };
   s.mode = "zip";
   s.h = STAND;
   s.events.push("zip");
   return true;
 }
 
+// ---- Boats. The bow comes round towards where you want to go, and the hull keeps its way.
+function row(s, u, dt, env, T) {
+  const { col } = env, wish = Math.min(1, Math.hypot(u.x, u.z)), wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), d = wish > 0.2 ? wrap(Math.atan2(u.x, u.z) - s.yaw) : 0, back = Math.abs(d) > 2.3, want = back ? wrap(d + Math.PI) : d;
+  s.spin = (s.spin || 0) + ((wish > 0.2 ? Math.max(-1.5, Math.min(1.5, want * 2)) : 0) - (s.spin || 0)) * (1 - Math.exp(-3.2 * dt));
+  const goal = wish * (back ? -3 : T.row) * Math.max(0.12, Math.cos(want)), rate = (Math.abs(goal) > Math.abs(s.oar || 0) ? 3.6 : 2.2) * dt;
+  s.oar = (s.oar || 0) + Math.max(-rate, Math.min(rate, goal - (s.oar || 0)));
+  const yaw = s.yaw + s.spin * dt, x = s.x + Math.sin(yaw) * s.oar * dt, z = s.z + Math.cos(yaw) * s.oar * dt, w = env.water(s.x, s.z);
+  const depth = (x, z, a) => Math.min(...[-2, 0, 2].map((l) => { const X = x + Math.sin(a) * l, Z = z + Math.cos(a) * l; return env.water(X, Z) - col.height(X, Z); })), bump = (x, z, a) => [-1.6, 0, 1.6].some((l) => col.touches(x + Math.sin(a) * l, w + 0.4, z + Math.cos(a) * l, 0.72));
+  const ok = (x, z, a) => { const n = depth(x, z, a); return (n > 0.42 || n > depth(s.x, s.z, s.yaw)) && (!bump(x, z, a) || bump(s.x, s.z, s.yaw)) && Math.abs(env.water(x, z) - w) < 0.3 && Math.hypot(x, z) < (env.limit || 1e9); };
+  s.events.length = 0;
+  if (ok(x, z, yaw)) { s.vx = (x - s.x) / dt; s.vz = (z - s.z) / dt; s.x = x; s.z = z; s.yaw = yaw; s.push = 0; }
+  else { if (Math.abs(s.oar) > 2) s.events.push("bump"); s.oar *= -0.15; s.spin *= -0.3; s.vx = s.vz = 0; s.push = wish > 0.4 ? s.push + dt : 0; }
+  // Keep pulling against the shore and you step out onto it.
+  const land = () => [2.4, 3.2, 4].some((l) => { const h = col.ray(s.x + (u.x / wish) * l, w + 2.2, s.z + (u.z / wish) * l, 0, -1, 0, 2.7); return h && h.ny > WALK; });
+  if (u.jumpPressed || (s.push > 0.45 && land())) (s.push = 0), s.events.push("ashore");
+  s.y += (w + 0.1 - s.y) * (1 - Math.exp(-10 * dt)); s.vy = 0; s.h = STAND; s.rope = null; s.stamina = Math.min(1, s.stamina + T.regen * dt); s.tired = false;
+}
 // Is there a low opening ahead that a crawling rabbit fits and a standing one does not?
 function tight(s, col, wx, wz) {
   return [0.36, 0.8].every((d) => {
@@ -385,6 +407,7 @@ export function step(s, u, dt, env, T = TUNE) {
   s.release -= dt;
   s.stun -= dt;
   s.buffer = u.jumpPressed ? T.buffer : s.buffer - dt;
+  if (s.mode === "row") return row(s, u, dt, env, T);
   if (s.mode === "mantle") return mantle(s, dt, col);
   if (s.mode === "zip") return onRope(s, u, dt, T, col);
   s.ropeWait -= dt;

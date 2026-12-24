@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createBody, step, DT } from "../shared/controller.js";
+import { doorway, rungs } from "../shared/things.js";
 import { Room, within, DEN, SLIP, HEAT, FROST } from "../shared/room.js";
 import { makeWorld } from "../shared/world.js";
 const amber = makeWorld("Amber"), moss = makeWorld("Moss"), grow = (s) => (s === "Amber" ? amber : moss);
@@ -91,3 +93,28 @@ test("a player who never finishes loading does not hold everyone up", () => { co
 test("joining late, leaving early", () => { const t = table(2); quick(t); t.run(10.2); t.room.join("late", "Late"); assert.equal(t.room.players.get("late").role, "seeker"); t.room.leave("p1"); assert.equal(t.room.phase, "results"); const u = table(2); quick(u); u.room.leave("p0"); assert.equal(u.room.phase, "results"); });
 test("no message is too big for the link", () => { const t = table(8); quick(t, { seek: 900 }); t.run(400); t.room.receive("p0", { type: "stop" }); t.room.begin(); t.run(11); t.room.finish("x"); t.room.join("z", "Z"); for (const b of Object.values(t.box)) for (const m of b) assert.ok(JSON.stringify(m).length < 14000, `${m.type} ${JSON.stringify(m).length}`); });
 test("nonsense from the network is ignored", () => { const t = table(2); quick(t); for (const m of [null, 1, "x", {}, { type: "state" }, { type: "state", s: { x: NaN } }, { type: "charm", kind: "__proto__" }, { type: "throw" }, { type: "settings", hide: "x" }, { type: "look", look: -5, kind: "a" }]) for (const id of ["p0", "p1", "nobody"]) t.room.receive(id, m); t.run(12); assert.equal(t.room.phase, "seek"); const s = { ...t.P(1).s }; t.room.receive("p1", { type: "state", s: { ...s, x: s.x + 400 } }); assert.equal(t.P(1).s.x, s.x); });
+const front = (q, off, side = 0) => { const c = doorway(q); return { x: c.x + Math.sin(q.yaw) * off + Math.cos(q.yaw) * side, y: q.y + 0.05, z: c.z + Math.cos(q.yaw) * off - Math.sin(q.yaw) * side }; };
+test("a shut door hides you and stops a seeker's reach; pushing opens it away from you, and it can be heard", () => {
+  const t = table(2); quick(t); t.run(10.2); const p = t.P(0), h = t.P(1), q = t.room.items.find((q) => q.kind === "door" && !q.open); h.slip = 1e9; t.P(1).den = null;
+  t.put(p, front(q, 1)); t.put(h, front(q, -0.75)); t.run(1); assert.equal(h.role, "hider", "not found through the door"); t.put(p, front(q, 5)); t.clear(); t.run(0.2); assert.ok(t.of("p0", "snap").every((m) => m.p.length === 0), "nor seen");
+  t.put(p, front(q, 1.2)); t.clear(); t.room.receive("p0", { type: "door", id: q.id }); assert.equal(q.open, 1); assert.equal(t.of("p1", "event", "noise")[0].of, "door"); assert.equal(t.of("p1", "items")[0].items[0].open, 1);
+  t.put(p, front(q, 5)); t.clear(); t.run(0.2); assert.ok(t.of("p0", "snap").some((m) => m.p.length === 1), "now in plain sight");
+  t.put(p, front(q, 0.1)); t.put(h, front(q, -1.5)); t.room.receive("p1", { type: "door", id: q.id, shut: true }); assert.equal(q.open, 1, "somebody stands in it"); t.put(p, front(q, 3)); t.room.receive("p1", { type: "door", id: q.id, shut: true }); assert.equal(q.open, 0);
+  t.room.receive("p1", { type: "door", id: q.id }); assert.equal(q.open, -1, "outwards from inside"); for (const id of [-1, 1.5, "x", null, 1e9]) t.room.receive("p1", { type: "door", id });
+});
+test("a ladder can be taken, carried, and leant on a wall; nobody hides under one", () => {
+  const t = table(2); quick(t); const h = t.P(1), q = t.room.items.find((q) => q.kind === "ladder"), was = { ...q }; assert.ok(rungs(q));
+  t.put(h, { x: q.x - Math.sin(q.yaw) * 0.6, y: q.y, z: q.z - Math.cos(q.yaw) * 0.6, yaw: q.yaw }); t.room.receive("p1", { type: "lift" }); assert.equal(h.item, q.id); assert.equal(rungs(q), null);
+  t.room.receive("p1", { type: "tuck" }); assert.ok(!h.tucked); t.room.receive("p1", { type: "drop" }); assert.equal(h.item, null); assert.ok(q.tilt < 0.7, "leaning"); assert.ok(Math.hypot(q.x - was.x, q.z - was.z) < 1.6); assert.ok(rungs(q));
+  t.room.receive("p1", { type: "lift" }); t.put(h, flat(0)); t.room.receive("p1", { type: "drop" }); assert.ok(q.tilt > 1.2, "in the open it lies down"); assert.equal(rungs(q), null);
+});
+test("taking a boat, rowing it and stepping out leaves it afloat where you left it", () => {
+  const t = table(2); quick(t); const h = t.P(1), q = t.room.items.find((q) => q.kind === "boat" && amber.water(q.x, q.z) > 5), w = amber.lake.y;
+  t.put(h, { x: q.x + 1, y: w - 0.8, z: q.z, mode: "swim" }); t.room.receive("p1", { type: "lift" }); assert.equal(h.item, q.id); t.room.receive("p1", { type: "tuck" }); assert.ok(!h.tucked);
+  const b = createBody(h.s); b.mode = "row"; let far = 0; const yaw = q.yaw; for (let i = 0; i < 60 * 12; i++) { step(b, { x: Math.sin(yaw), z: Math.cos(yaw), f: 1, r: 0 }, DT, { col: t.room.col, water: amber.water, limit: 506 }); far = Math.max(far, Math.hypot(b.x - q.x, b.z - q.z)); assert.ok(Math.abs(b.y - (w + 0.1)) < 0.2); } assert.ok(far > 12, `rowed ${far}`);
+  t.put(h, { x: b.x, y: b.y, z: b.z }); t.room.receive("p1", { type: "drop" }); assert.ok(Math.hypot(q.x - b.x, q.z - b.z) < 0.01); assert.ok(Math.abs(q.y - (w - 0.35)) < 0.05); assert.ok(t.room.col.touches(q.x, q.y + 0.1, q.z, 0.3), "solid again");
+});
+test("take the crate from under a stack and the rest comes down", () => {
+  const t = table(2); quick(t); const h = t.P(1), top = t.room.items.find((o) => t.room.items.some((q) => q.kind === "crate" && Math.hypot(q.x - o.x, q.z - o.z) < 0.01 && Math.abs(o.y - q.y - 1.065) < 0.01)); assert.ok(top); const low = t.room.items.find((q) => q.kind === "crate" && q !== top && Math.hypot(q.x - top.x, q.z - top.z) < 0.01), y = top.y;
+  for (let a = 0; a < 6.3 && h.item == null; a += 0.4) { t.put(h, { x: low.x + Math.sin(a) * 1.1, y: low.y, z: low.z + Math.cos(a) * 1.1, yaw: a + Math.PI }); t.room.receive("p1", { type: "lift" }); if (h.item != null && h.item !== low.id) t.room.receive("p1", { type: "drop" }); } assert.ok(h.item != null); if (h.item === low.id) assert.ok(top.y < y - 0.8, "it fell");
+});

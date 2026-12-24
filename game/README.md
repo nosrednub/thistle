@@ -12,7 +12,7 @@ Third-person hide-and-seek on a whole generated island, for two to eight people,
 | `npm run game:test` | Movement, room rules, and every hiding place and rope. `SEEDS=Amber,Moss` picks the worlds |
 | `npm run game:build` | Static site in `dist-game/` |
 
-Add `?seed=Moss` to start on a given island. `/dev/look.html?seed=Moss` shows any point of one, and `/dev/rabbit.html` shows the characters.
+Every visit and every refresh grows a new island. Add `?seed=Moss` to start on a given one; the page then drops the name from its address, so a refresh moves on. `/dev/look.html?seed=Moss` shows any point of one, and `/dev/rabbit.html` shows the characters.
 
 ## Controls
 
@@ -21,18 +21,20 @@ Add `?seed=Moss` to start on a given island. `/dev/look.html?seed=Moss` shows an
 | W A S D, or left stick | Move. Walk into a wall, tree or cliff to climb it, and into a rope to take hold |
 | Mouse, or right stick | Look |
 | Space, or A | Jump. Hold it in the air to glide, or while hidden to peek |
-| E, or X | Curl up and hide, or pick up a crate or barrel to hide under |
+| E, or X | Curl up and hide, pick up a crate, barrel or ladder, shut a door, take or leave the oars |
 | Click, or Y | Throw an acorn, set down what you carry, or lunge in Tag |
 | Q, or LB | Slip away to a new hiding place, once a round |
 | 1 2 3 | Use a charm |
 | M, or View | The map |
 | Enter, or D-pad up | Start a round, for the host |
 
-The screen only shows what you can do at that moment. "Learn to play" on the title screen teaches it all on a real island.
+Doors open as you walk into them. The screen only shows what you can do at that moment. "Learn to play" on the title screen teaches it all on a real island.
 
 ## The island
 
-About a kilometre across, grown from its name. Every island has ten kinds of country (meadow, deep forest, birch wood, blossom, mushroom glen, marsh, coast, heath, mesas and mountains), a lake with islands in it, a village and a hamlet, and caves, hollow elder trees, burrows, towers, ruins, treehouses, tents, a wreck and floating isles. Ropes run between high places and can be climbed or ridden either way. Rising air lifts a glider. Climbing and gliding use stamina.
+About a kilometre across, grown from its name. Each is one of six types (Lake country, Highlands, Old forest, Canyon country, Orchard isle, Fenland), which decides the size and place of its lake and which of ten kinds of country it has (meadow, deep forest, birch wood, blossom, mushroom glen, marsh, coast, heath, mesas and mountains). You may start in a village, a camp, a ruin, by a tower or elsewhere. Every island has a lake with islands in it, a village and a hamlet, and caves, hollow elder trees, burrows, towers, ruins, treehouses, tents, a wreck and floating isles. Ropes run between high places and can be climbed or ridden either way. Rising air lifts a glider. Climbing and gliding use stamina.
+
+Things to use: doors that shut behind you, block the view and creak; ladders to carry and lean against a wall; crates and barrels, stacked in and beside buildings; rowing boats on the lake and the sea, which can also be hidden under. Everyone in the room shares them.
 
 After a round a new island grows, unless the host ticks "Stay on this island". The Worlds tab keeps the ones you have visited, and the host can take everyone back. Raising `VERSION` in `shared/world.js` changes what every name means.
 
@@ -55,14 +57,16 @@ A ring around one landmark, everybody in plain sight. Whoever is "it" reaches ou
 | File | Job |
 | --- | --- |
 | `shared/land.js` | Seed to terrain, water, regions, paths and sites |
-| `shared/sculpt.js`, `kinds.js` | Organic shapes modelled in code, and every landmark built from them |
+| `shared/sculpt.js`, `kinds.js` | Organic shapes modelled in code, and every landmark built from them. Rock is split into blocks along shared joints |
 | `shared/world.js` | Puts landmarks, forests, ropes, hiding places and grass on the land |
 | `shared/collide.js` | Collision against the shapes that are drawn |
 | `shared/controller.js` | Movement at a fixed 60 steps a second. All tuning is in `TUNE` |
+| `shared/things.js` | Rules for doors, ladders, crates and boats, shared by the referee and every page |
 | `shared/room.js` | The referee: phases, dens, rumours, charms, who can be seen. No network code |
 | `client/net.js` | Runs the referee in the host's browser, connects guests over WebRTC |
 | `client/rabbit.js` | The eight characters, posed by code, with hands and feet placed on real surfaces |
-| `client/view.js`, `paint.js` | Land, foliage, grass, water, light and painted textures |
+| `client/view.js` | Land, foliage, grass, water, sky, light and the film grade |
+| `client/surface.js`, `paint.js` | Bark, thatch, turf and the rest, painted in code, and a solid block of rock that boulders are cut from. `/dev/skins.html` shows them |
 | `client/main.js`, `input.js`, `sound.js` | Camera, interface, controls, audio |
 | `client/map.js`, `lessons.js`, `looks.js` | The map and replay, the tutorial, hats and characters |
 

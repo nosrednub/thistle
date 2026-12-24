@@ -102,7 +102,7 @@ export class Collider {
   }
   // The same world with its own loose things in it. The still part is shared.
   fork() { const c = Object.assign(Object.create(Collider.prototype), this); c.movers = new Map(); c.mark = new Uint32Array(this.all.length); c.tick = 0; return c; }
-  set(id, shape, x, y, z, yaw = 0) { this.movers.set(id, this.place(shape, x, y, z, yaw, 1)); }
+  set(id, shape, x, y, z, yaw = 0, s = 1) { this.movers.set(id, this.place(shape, x, y, z, yaw, s)); }
   unset(id) { this.movers.delete(id); }
   // Two flat triangles per square, split the same way as the drawn ground.
   height(x, z) {
