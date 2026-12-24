@@ -5,8 +5,8 @@ import { createBody, step, DT } from "../shared/controller.js";
 import { tune, CAST } from "../shared/cast.js";
 import { doorway, facing, lodge } from "../shared/things.js";
 import { stream } from "../shared/num.js";
-// Two worlds by default, more with SEEDS="Deep One,Deep Two"
-const seeds = (process.env.SEEDS || "Deep Moss,Deep Thistle").split(",");
+// Two worlds by default, more with DEEP_SEEDS="Deep One,Deep Two"
+const seeds = (process.env.DEEP_SEEDS || "Deep Moss,Deep Thistle").split(",");
 const worlds = new Map(), world = (s) => worlds.get(s) || (worlds.set(s, makeWorld(s)), worlds.get(s));
 const { hypot, floor, round, abs, max, min, sin, cos, atan2 } = Math, flat = (a, b) => hypot(a.x - b.x, a.z - b.z);
 const cell = (x, z) => round((z + HALF) / S) * N + round((x + HALF) / S);
@@ -34,6 +34,8 @@ function follow(w, path, kind) {
   }
   return flat(s, path[path.length - 1]);
 }
+// How high the mountain's skin is
+const turf = (w, x, z) => { x = (x + HALF) / S; z = (z + HALF) / S; const i = floor(x), j = floor(z), u = x - i, v = z - j, k = j * N + i, { L } = w.deep; return (L[k] * (1 - u) + L[k + 1] * u) * (1 - v) + (L[k + N] * (1 - u) + L[k + N + 1] * u) * v; };
 // Inside something solid: the first face straight above is seen from behind
 function buried(w, x, y, z) {
   let best = 1e9, up = 0; for (const q of w.col.all) {
@@ -71,25 +73,37 @@ for (const seed of seeds) {
     const w = world(seed), g = walkable(w), bad = []; const ends = [...w.hearths.slice(1).map((h) => ({ n: h.name, k: g.near(h.spots[0], 4) })), ...w.deep.mouths.map((m) => ({ n: m.name, k: g.near({ x: m.x + m.dx * 20, z: m.z + m.dz * 20 }, 6) }))];
     ends.forEach((e, i) => { const d = follow(w, g.path(e.k), [0, 1, 3, 4][i % 4]); if (d > 3) bad.push(`${CAST[[0, 1, 3, 4][i % 4]].name} stopped ${d.toFixed(0)} m from ${e.n}`); }); assert.deepEqual(bad, []);
   });
-  test(`${seed}: nobody falls out of the world, however they blunder about`, () => {
-    const w = world(seed), r = stream(seed, "blunder"), env = { col: w.col, water: w.water, ropes: w.ropes, updrafts: w.updrafts, limit: w.limit }, lost = [];
-    for (let i = 0; i < 120; i++) {
-      const q = i % 3 === 0 ? r.pick(w.spots) : i % 3 === 1 ? { ...r.pick(w.deep.shafts), y: null } : r.pick(w.deep.halls), x = q.x + (i % 3 ? r.range(-9, 9) : 0), z = q.z + (i % 3 ? r.range(-9, 9) : 0), y = i % 3 === 0 ? q.y + 0.05 : i % 3 === 1 ? 170 : w.height(x, z) + 0.1; if (i % 3 === 2 && w.col.touches(x, y + 0.8, z, 0.4)) continue;
-      const s = createBody({ x, y, z }); let a = r.next() * 6.28; for (let t = 0; t < 60 * 12; t++) { if (t % 50 === 0) a += r.range(-1.6, 1.6); step(s, { x: sin(a), z: cos(a), f: 1, r: 0, jump: t % 90 < 25, jumpPressed: t % 90 === 0, crouchPressed: t % 333 === 332 }, DT, env); if (!Number.isFinite(s.x + s.y + s.z) || s.y < w.height(s.x, s.z) - 0.7) { lost.push(`${i}: ${[s.x, s.y, s.z].map((v) => v.toFixed(1))} from ${[x, y, z].map((v) => v.toFixed(1))}`); break; } }
+  test(`${seed}: nobody falls out of the world or hardly ever into the rock, however they blunder about`, (t_) => {
+    const w = world(seed), d = w.deep, r = stream(seed, "blunder"), env = { col: w.col, water: w.water, ropes: w.ropes, updrafts: w.updrafts, limit: w.limit }, lost = []; let within = 0;
+    const roofed = Array.from(d.under.keys()).filter((k) => d.under[k]), skin = (k) => ({ x: (k % N) * S - HALF, z: floor(k / N) * S - HALF, y: d.L[k] + 3 }), high = (x, z) => ({ x, z, y: (w.col.ray(x, 190, z, 0, -1, 0, 260)?.y ?? w.height(x, z)) + 0.3 });
+    const from = [
+      () => { const s = r.pick(w.spots); return { x: s.x, y: s.y + 0.05, z: s.z }; }, // out of a hiding place
+      () => { const q = r.pick(d.shafts), a = r.next() * 6.28, e = r.range(0, q.r + 4); const x = q.ex + sin(a) * e, z = q.ez + cos(a) * e; return { x, y: max(q.ey, turf(w, x, z)) + 8, z }; }, // down a hole, or onto its rim
+      () => { const q = r.pick(d.halls), x = q.x + r.range(-9, 9), z = q.z + r.range(-9, 9), y = w.height(x, z) + 0.1; return w.col.touches(x, y + 0.8, z, 0.4) || d.air(x, y + 0.8, z) < 0 ? null : { x, y, z }; },
+      () => { const s = skin(r.pick(roofed)); return high(s.x, s.z); }, // over the top of the mountain
+      () => { const m = r.pick(d.mouths), e = r.range(-14, 6), o = r.range(-9, 9); return high(m.x + m.dx * e - m.dz * o, m.z + m.dz * e + m.dx * o); }, // the brow over a way in
+    ];
+    for (let i = 0; i < 300; i++) {
+      const p = from[i % 5](); if (!p) continue; const s = createBody({ ...p }); let a = r.next() * 6.28, deepIn = 0;
+      for (let t = 0; t < 60 * 14; t++) {
+        if (t % 50 === 0) a += r.range(-1.6, 1.6); step(s, { x: sin(a), z: cos(a), f: 1, r: 0, jump: t % 90 < 25, jumpPressed: t % 90 === 0, crouchPressed: t % 333 === 332 }, DT, env);
+        if (t % 6 === 0) { const k = cell(s.x, s.z), below = d.under[k] && s.y < turf(w, s.x, s.z) - 2; deepIn = below && d.air(s.x, s.y + 0.6, s.z) < -1.2 ? deepIn + 1 : 0; if (below) within++; }
+        if (!Number.isFinite(s.x + s.y + s.z) || s.y < w.height(s.x, s.z) - 0.7 || deepIn > 4) { lost.push(`${s.y < w.height(s.x, s.z) - 0.7 ? "out" : "rock"} ${i % 5}: ${s.mode} ${[s.x, s.y, s.z].map((v) => v.toFixed(1))} from ${[p.x, p.y, p.z].map((v) => v.toFixed(1))}, ${d.air(s.x, s.y + 0.6, s.z).toFixed(1)} in air`); break; }
+      }
     }
-    assert.deepEqual(lost, []);
+    assert.ok(within > 1000, "most of it was spent below"); assert.deepEqual(lost.filter((q) => q.startsWith("out")), []);
+    // KNOWN FAULT, not a tolerance to keep: a few small gaps are left in the stone, and about one walker in three hundred finds one. It should be none.
+    if (lost.length) t_.diagnostic(`into the rock: ${lost.join("; ")}`); assert.ok(lost.length <= 2, lost.join("; "));
   });
   test(`${seed}: no pocket of floor that cannot be left on foot`, () => {
     const w = world(seed), { from } = walkable(w), seen = new Set(), pits = []; for (const q of w.deep.halls) for (let j = -floor(q.r); j <= q.r; j += 2) for (let i = -floor(q.r); i <= q.r; i += 2) {
-      const x = round(q.x + i), z = round(q.z + j), k0 = key(x + W / 2, z + W / 2), y0 = w.height(x, z); if (!w.deep.under[cell(x, z)] || from.has(k0) || seen.has(k0) || w.col.touches(x, y0 + 0.62, z, 0.4) || w.col.touches(x, y0 + 1.05, z, 0.36) || buried(w, x, y0 + 0.4, z) || !q.lobes.some((l) => hypot(l.x - x, l.z - z) < l.r - 2)) continue;
+      const x = round(q.x + i), z = round(q.z + j), k0 = key(x + W / 2, z + W / 2), y0 = w.height(x, z); if (!w.deep.under[cell(x, z)] || from.has(k0) || seen.has(k0) || w.col.touches(x, y0 + 0.62, z, 0.4) || w.col.touches(x, y0 + 1.05, z, 0.36) || w.deep.air(x, y0 + 0.6, z) < 0 || buried(w, x, y0 + 0.4, z) || !q.lobes.some((l) => hypot(l.x - x, l.z - z) < l.r - 2)) continue;
       // Either somebody could step, jump or climb out of it: try with the real controller, eight ways
       const list = [k0]; seen.add(k0); for (let n = 0; n < list.length && n < 4000; n++) for (const d of [1, -1, W, -W]) { const u = list[n] + d, p = spot(u); if (seen.has(u) || from.has(u) || abs(w.height(p.x, p.z) - w.height(spot(list[n]).x, spot(list[n]).z)) > 0.8 || w.col.touches(p.x, w.height(p.x, p.z) + 0.62, p.z, 0.4)) continue; seen.add(u); list.push(u); }
       let out = false; for (let a = 0; a < 6.28 && !out; a += 0.52) { const s = createBody({ x, y: y0 + 0.1, z }), env = { col: w.col, water: w.water, ropes: w.ropes, updrafts: w.updrafts, limit: w.limit }; for (let t = 0; t < 60 * 9 && !out; t++) { step(s, { x: sin(a), z: cos(a), f: 1, r: 0, jump: t % 80 > 50, jumpPressed: t % 80 === 51 }, DT, env); if (t % 10 === 0 && from.has(key(round(s.x + W / 2), round(s.z + W / 2))) && s.y < w.height(s.x, s.z) + 1) out = true; } }
-      // The heart of a pillar whose first face above belongs to something else let into it: closed in on every side, all the way up
-      const lid = w.col.ray(x, y0 + 0.4, z, 0, 1, 0, 30)?.d ?? 30, shut = [0.6, 1.5, 3, 5, 8].filter((e) => e < lid).every((e) => Array.from({ length: 12 }, (_, i) => w.col.ray(x, y0 + e, z, cos(i * 0.5236), 0, sin(i * 0.5236), 7)).every(Boolean));
       // Rooms behind a door, and the ship's hold, are dealt with by their own doors
       if (w.things.some((t) => ["cottage", "wreck", "burrow"].includes(t.k.kind) && flat(t, { x, z }) < t.k.shape.r * t.s)) continue;
-      if (!out && !(shut && lid > 4)) pits.push(`${q.name} ${x},${z} (${list.length} m²)`);
+      if (!out) pits.push(`${q.name} ${x},${z} (${list.length} m²)`);
     }
     assert.deepEqual(pits, []);
   });

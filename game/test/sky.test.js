@@ -5,7 +5,7 @@ import { createBody, step, DT } from "../shared/controller.js";
 import { Room } from "../shared/room.js";
 import { starfield } from "../shared/extras.js";
 import { cross, envOf } from "./walker.js";
-const seeds = (process.env.SEEDS || "Sky Amber,Sky Wren,Sky Clover").split(",");
+const seeds = (process.env.SKY_SEEDS || "Sky Amber,Sky Wren,Sky Clover").split(",");
 const worlds = new Map(), world = (s) => worlds.get(s) || (worlds.set(s, makeWorld(s)), worlds.get(s));
 const still = { x: 0, z: 0, f: 0, r: 0 }, far = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 

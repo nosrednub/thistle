@@ -38,6 +38,8 @@ Press something twice with no effect and the game says why, and points at the ne
 
 A Bluetooth gamepad works once it is paired with the computer or tablet: press any button on it. It also moves around every menu and the map. Doors open as you walk into them.
 
+If you are ever wedged somewhere, "I am stuck" in the menu takes you to the nearest campfire, once a minute at most.
+
 ## Playing with somebody far away
 
 1. Choose **Play with friends**. A test visitor tries your room and the menu says **Ready** when they got in.

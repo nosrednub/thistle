@@ -260,6 +260,11 @@ export class Room {
     if (m.type === "look") return (p.look = num(m.look | 0, 0, 20, 0)), (p.kind = num(m.kind | 0, 0, 20, 0)), this.roster();
     const idle = this.phase === "lobby" || this.phase === "results";
     // From one campfire to another, between rounds only
+    // Wedged somewhere with no way out: back to the nearest campfire, once a minute at most.
+    if (m.type === "unstick" && this.phase !== "load" && !this.away(p)) {
+      if ((p.cool.stuck || 0) > this.time) return void this.send(p.id, { type: "event", kind: "wait", left: Math.ceil(p.cool.stuck - this.time) });
+      p.cool.stuck = this.time + 60; const h = [...this.world.hearths].sort((a, b) => far(a, p.s) - far(b, p.s))[0]; this.letGo(p); p.tucked = false; this.you(p); return this.place(p, h.spots.find((s) => this.humans().every((o) => o === p || flat(o.s, s) > 0.8)) || h.spots[0]);
+    }
     if (m.type === "travel" && idle && Number.isInteger(m.to) && this.world.hearths[m.to]) { const h = this.world.hearths[m.to]; this.letGo(p); p.tucked = false; this.you(p); return this.place(p, h.spots.find((s) => this.humans().every((o) => o === p || flat(o.s, s) > 0.8)) || h.spots[0]); }
     if (id === this.host) {
       if (m.type === "start" && idle) return this.start(m.fresh === true);

@@ -261,6 +261,7 @@ function onEvent(e) {
   else if (e.kind === "throw") { const q = new THREE.Mesh(acornG, acornM); stage.scene.add(q); flights.push({ q, from: e.from, to: e.to, T: Math.max(0.05, e.time), t: 0 }); sound.play("throw", e.from); }
   else if (e.kind === "cannot") (sound.play("no"), hint(e.of === "lift" ? "Something is in the way. Go round to a side you can see from." : e.of === "shallow" ? "Too shallow to duck under here. Try the deeper side of the lily pads." : "That will not work here."));
   else if (e.kind === "asked") { if (!e.way) hint("Your wisp feels nothing. Somebody may be under frost, or slipping away."); else (wisp.way = e.way), (wisp.led = now + 5), sound.play("warmer", null, 3), hint(e.inside ? `Your wisp leans towards somebody${e.way[1] > 0.45 ? ", and up" : e.way[1] < -0.45 ? ", and down" : ""}. Follow it, then ask again.` : "Your wisp points to the search area. Get inside the ring, then ask again."); }
+  else if (e.kind === "wait") hint(`You can go back to a campfire again in ${e.left} seconds.`);
   else if (e.kind === "noroom") (toast(e.door ? "Somebody is in the way" : "No room to put it down here", 1.6), sound.play("no"));
   else if (e.kind === "sense") {
     if (e.heat > wisp.heat && e.heat > 2) input.rumble(0, 0.12 * e.heat, 90); if (e.heat !== wisp.heat || (e.heat === -1) !== wisp.dim) { if (wisp.ever) sound.play(e.heat > wisp.heat ? "warmer" : "colder", null, Math.max(0, e.heat)); if (e.heat === -1) toast("Your wisp has gone dim. Somebody is under frost.", 3); }
@@ -333,7 +334,7 @@ async function checkRoom() {
   if (q.ok) say_(`Ready. A test visitor found this room and got in, in ${(q.ms / 1000).toFixed(1)} seconds.`, "good");
   else (say_(q.stage === "service" ? "This network cannot reach the introduction service, so friends cannot find you. Try another network or a phone hotspot." : q.stage === "room" ? "Friends cannot find this room yet. Trying again…" : "Friends can find this room, but this network blocks direct connections. Try another network or a phone hotspot.", "bad"), q.stage === "room" && (link.renew?.(), setTimeout(() => mine === checking && checkRoom(), 4000)));
 }
-function openMenu(to) { for (const t of ["game", "you", "lands"]) $("menu").querySelector(`[data-tab="${t}"]`).hidden = !link; $("quit").hidden = !link; $("resume").textContent = link ? "Back to the game" : "Back"; if (!link) ($("where").textContent = "Thistle"), (to = ["how", "set"].includes(to) ? to : "how"); closeMap(); menuOpen = true; input.active = false; input.down.clear(); document.exitPointerLock?.(); $("menu").hidden = false; show(to || tab); }
+function openMenu(to) { for (const t of ["game", "you", "lands"]) $("menu").querySelector(`[data-tab="${t}"]`).hidden = !link; $("quit").hidden = !link; $("unstick").hidden = !link || !!lessons; $("resume").textContent = link ? "Back to the game" : "Back"; if (!link) ($("where").textContent = "Thistle"), (to = ["how", "set"].includes(to) ? to : "how"); closeMap(); menuOpen = true; input.active = false; input.down.clear(); document.exitPointerLock?.(); $("menu").hidden = false; show(to || tab); }
 function closeMenu() { menuOpen = false; input.catching = null; $("menu").hidden = true; input.active = !!link; if (link && !mapOpen) (input.lock(), $("c").focus({ preventScroll: true })); }
 function show(to) { tab = to; for (const b of $("menu").querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", b.dataset.tab === to); for (const s of $("menu").querySelectorAll("[data-page]")) s.hidden = s.dataset.page !== to; if (to === "how") drawControls(); refresh(); }
 $("menu").querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => show(b.dataset.tab)));
@@ -788,7 +789,7 @@ function leave(why = "") {
 for (const k of ["host", "solo", "learn", "daily"]) $(k).onclick = () => enter(k);
 $("title").querySelector("form").onsubmit = (e) => (e.preventDefault(), enter("join"));
 $("prev").onclick = () => pick(stats().kind - 1); $("next").onclick = () => pick(stats().kind + 1);
-$("resume").onclick = closeMenu; $("quit").onclick = () => leave();
+$("resume").onclick = closeMenu; $("quit").onclick = () => leave(); $("unstick").onclick = () => (closeMenu(), link.send({ type: "unstick" }));
 $("copy").onclick = async () => { try { await navigator.clipboard.writeText($("link").value); $("copy").textContent = "Copied"; } catch { $("link").select(); $("copy").textContent = "Press Cmd or Ctrl+C"; } setTimeout(() => ($("copy").textContent = "Copy link"), 1800); };
 const settings = (seed, mode) => link.send({ type: "settings", seed, mode, hide: +$("hidet").value, seek: +$("seekt").value, tag: +$("tagt").value, clues: $("clues").value, even: $("even").checked });
 $("even").onchange = $("hidet").onchange = $("seekt").onchange = $("tagt").onchange = $("clues").onchange = () => settings();

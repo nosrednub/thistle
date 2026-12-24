@@ -207,3 +207,7 @@ test("walking off, or hiding, does not free an animal", () => {
   h.s = { ...h.s, x: f.x + 0.5, y: f.y, z: f.z }; room.receive(h.id, { type: "help", id: f.id }); t.run(5); assert.equal(f.state, "stuck");
   p.s = { ...p.s, x: f.x + 0.5, y: f.y, z: f.z }; room.receive(p.id, { type: "help", id: f.id }); t.run(1); p.s = { ...p.s, x: f.x + 9 }; t.run(5); assert.equal(f.state, "stuck");
 });
+test("somebody stuck is taken to the nearest campfire, but not again and again", () => {
+  const t = table(2); quick(t, { seek: 0 }); t.run(11); const p = t.room.list("hider")[0], near = () => Math.min(...t.room.world.hearths.map((h) => Math.hypot(h.x - p.s.x, h.z - p.s.z)));
+  p.s = { ...p.s, x: p.s.x + 70, y: 300 }; t.room.receive(p.id, { type: "unstick" }); assert.ok(near() < 8); p.s = { ...p.s, x: p.s.x + 70, y: 300 }; const x = p.s.x; t.room.receive(p.id, { type: "unstick" }); assert.equal(p.s.x, x);
+});

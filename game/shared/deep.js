@@ -162,7 +162,10 @@ export function* growDeep(seed) {
   const pierce = (hall, x, z, w, up = false) => { const [sx, sy, sz] = up ? [0, 1, 0] : sun; for (let t = hall.h * 0.45; t < 150; t += 1.5) { const X = x + sx * t, Y = hall.y + sy * t, Z = z + sz * t; if (hypot(X, Z) > 226) return null; if (Y > top(X, Z) + w * (up ? 0.6 : 0.45) + 1) { const q = { x, y: hall.y, z, r: w, up, len: t, hall, ex: X, ez: Z, ey: top(X, Z) }; if (shafts.some((o) => far({ x: o.ex, z: o.ez }, { x: X, z: Z }) < o.r + w + 9) || mouths.some((m) => far(m, { x: X, z: Z }) < 30)) return null; shafts.push(q); return q; } } return null; };
   const LIGHT = { gate: [[5, 6.5]], garden: [[8.5, 10.5], [5.5, 7]], lake: [[6.5, 8], [4, 5]], works: [[4, 5]], glow: [[2.6, 3.4]], crystal: [[3.4, 4.4]], secret: [[3.4, 4.2]], shaft: [] };
   for (const q of halls) { if (q.role === "shaft") pierce(q, q.x, q.z, 7.5, true); LIGHT[q.role].forEach(([a, b], i) => { for (let t = 0; t < 14; t++) { const g = r.next() * TAU, d = q.r * r.range(i ? 0.35 : 0, i ? 0.6 : 0.35); if (pierce(q, q.x + cos(g) * d, q.z + sin(g) * d, r.range(a, b))) break; } }); }
-  for (const q of shafts) for (let j = floor((q.ez - q.r - 12 + HALF) / S); j <= (q.ez + q.r + 12 + HALF) / S; j++) for (let i = floor((q.ex - q.r - 12 + HALF) / S); i <= (q.ex + q.r + 12 + HALF) / S; i++) if (hypot(i * S - HALF - q.ex, j * S - HALF - q.ez) < q.r + 11) { const k = j * N + i; if (!level[k]) level[k] = q.hall.y; under[k] = 1; }
+  // The land gives way under the whole slant of a shaft, not only where it comes out
+  for (const q of shafts) for (let t = q.hall.h * 0.4; ; t = min(t + 5, q.len)) {
+    const X = q.up ? q.x : q.x + sun[0] * t, Z = q.up ? q.z : q.z + sun[2] * t, R = q.r + 11; for (let j = floor((Z - R + HALF) / S); j <= (Z + R + HALF) / S; j++) for (let i = floor((X - R + HALF) / S); i <= (X + R + HALF) / S; i++) if (hypot(i * S - HALF - X, j * S - HALF - Z) < R) { const k = j * N + i; if (!level[k]) level[k] = q.hall.y; under[k] = 1; } if (t >= q.len) break;
+  }
   // ---- Floors
   h.set(L); const wet = new Float32Array(N * N), path = new Float32Array(N * N), grass = new Float32Array(N * N), biome = new Uint8Array(N * N), lakes = halls.filter((q) => q.role === "lake"), pools = [];
   for (const q of lakes) { q.water = q.y - 0.7; const a = r.next() * TAU; q.isles = Array.from({ length: 2 + r.int(2) }, (_, i) => ({ x: q.x + cos(a + i * 2.2) * q.r * r.range(0.2, 0.42), z: q.z + sin(a + i * 2.2) * q.r * r.range(0.2, 0.42), r: r.range(4.5, 7), up: r.range(1.2, 2.6) })); }
@@ -180,17 +183,19 @@ export function* growDeep(seed) {
   yield 0.3;
   // ---- Rock. Rooms first, then what is left standing in them and the holes in their walls.
   const E = new Float32Array(N * N).fill(99), rim = (x, z) => { x = clamp((x + HALF) / S, 0, N - 1.001); z = clamp((z + HALF) / S, 0, N - 1.001); const i = floor(x), j = floor(z), u = x - i, v = z - j, k = j * N + i; return (E[k] * (1 - u) + E[k + 1] * u) * (1 - v) + (E[k + N] * (1 - u) + E[k + N + 1] * u) * v; };
-  const col = new Collider(h, N, S), rock = new Rock(seed, { top, rim, ground: (x, z) => at(h, x, z) }), floorAt = (x, z) => at(h, x, z);
+  const col = new Collider(h, N, S), rock = new Rock(seed, { top, rim, ground: (x, z) => { const i = clamp(floor((x + HALF) / S), 0, N - 2), j = clamp(floor((z + HALF) / S), 0, N - 2), k = j * N + i; return under[k] && under[k + 1] && under[k + N] && under[k + N + 1] ? at(h, x, z) : -99; } }), floorAt = (x, z) => at(h, x, z);
   for (const q of halls) for (const l of q.lobes) rock.open(...dome(rock.n, l.x, q.y, l.z, l.r, l.h, q.role === "shaft" ? 1.2 : 2), 4.5);
   for (const q of ways) for (let i = 0; i < q.pts.length - 1; i++) { const a = q.pts[i], b = q.pts[i + 1]; if ([a, b].every((v) => inside(q.a, v.x, v.z) < -7 || (q.b && inside(q.b, v.x, v.z) < -7))) continue; rock.open(...reach(rock.n, a, b, q.sort === "rift" ? 0.35 : 0.5), 1.6); }
   for (const q of shafts) { const [sx, sy, sz] = q.up ? [0, 1, 0] : sun, a = q.hall.h * (q.up ? 0.5 : 0.4), b = q.len + 9; rock.open(...tube(rock.n, [q.x + sx * a, q.y + sy * a, q.z + sz * a], [q.x + sx * b, q.y + sy * b, q.z + sz * b], q.r, q.r * 1.15, 1.1), 3); }
   for (const q of upper) { if (q.crawl) for (const v of q.pts) v.y = max(v.y, floorAt(v.x, v.z) + 0.25); for (let i = 0; i < q.pts.length - 1; i++) rock.open(...gallery(rock.n, q.pts[i], q.pts[i + 1], q.crawl ? 0.06 : 0.4), q.crawl ? 0.5 : 1, !!q.crawl); }
   const spots = [], air = (x, y, z) => rock.at(x, y, z, rock.near(x, y, z, 12)), roofOver = (x, y, z, most = 90) => { for (let d = 1; d < most; d += 0.7) if (air(x, y + d, z) < 0) return y + d; return null; }, wall = (q, a, y, far_ = 70) => { for (let d = 2; d < far_; d += 0.6) if (air(q.x + cos(a) * d, y, q.z + sin(a) * d) < 0) return d; return null; };
   const nook = (x, y, z, ax, az, deep, kind, lip) => {
-    const w0 = r.range(1.05, 1.4), a = { x: x - ax * 1.4, y, z: z - az * 1.4, w: w0 * 0.9, h: 1.75 }, b = { x: x + ax * deep, y, z: z + az * deep, w: w0, h: r.range(1.7, 2.2) }; rock.open(...gallery(rock.n, a, b, 0.08), 0.5, true);
+    const w0 = r.range(1.05, 1.4), a = { x: x - ax * 1.4, y, z: z - az * 1.4, w: w0 * 0.9, h: 1.75 }, b = { x: x + ax * deep, y, z: z + az * deep, w: w0, h: r.range(1.7, 2.2) }; rock.open(...gallery(rock.n, a, b, 0.08), 0.5, true); clearOf(a, b);
     if (lip) rock.keep(egg(x - ax * 0.5, y - 0.75, z - az * 0.5, 1.9, 0.72, 1.9), x, y - 0.75, z, 2, 0.8);
     spots.push({ x: b.x, y: y + 0.1, z: b.z, kind, yaw: Math.atan2(-ax, -az), at: null, owner: "nook" });
   };
+  // The land outside must keep clear of whatever was dug beyond the edge of the rooms, or there would be a hillside standing in it
+  const clearOf = (a, b) => { const X = [a, b].map((q) => q.x), Z = [a, b].map((q) => q.z), R = 5; for (let j = floor((min(...Z) - R + HALF) / S); j <= (max(...Z) + R + HALF) / S; j++) for (let i = floor((min(...X) - R + HALF) / S); i <= (max(...X) + R + HALF) / S; i++) { const k = j * N + i; if (under[k] || L[k] < a.y + 6) continue; under[k] = 1; h[k] = min(level[k] || a.y, a.y) - 0.1; } };
   const dug = [], fresh = (x, y, z, gap) => dug.every((o) => hypot(o[0] - x, o[1] - y, o[2] - z) > gap) && dug.push([x, y, z]);
   for (const q of halls) {
     // Niches in the walls, from the floor to far overhead
@@ -220,15 +225,17 @@ export function* growDeep(seed) {
     const c = [i, j, k].map((v) => (v + 0.5) * WIDE), sky = openings.some((o) => hypot(o.x - c[0], o.z - c[2]) < o.r + 12 + WIDE * 0.72) || c[1] + WIDE / 2 > top(c[0], c[2]) - 4, q = rock.cube(i, j, k, paint, sky); if (q) (col.add(q.shape, q.x, q.y, q.z), cubes.push(q)); if (++done % 24 === 0) yield 0.35 + 0.3 * (done / list.size);
   }
   // ---- Turf over the caves: one sheet, in pieces, with holes where the rock comes through
-  const crust = [], T = 16, hole = (k) => E[k] < 2.6; for (let b = 0; b < N - 1; b += T) for (let a = 0; a < N - 1; a += T) {
+  const crust = [], T = 16, hole = (k) => E[k] < 2.4; for (let b = 0; b < N - 1; b += T) for (let a = 0; a < N - 1; a += T) {
     let any = false; for (let j = b; j <= b + T && !any; j++) for (let i = a; i <= a + T; i++) if (under[j * N + i]) { any = true; break; } if (!any) continue;
     const pos = [], all = [], solid = [], id = (i, j) => (j - b) * (T + 1) + i - a; let lo = 1e9, hi = -1e9; for (let j = b; j <= b + T; j++) for (let i = a; i <= a + T; i++) { const y = L[j * N + i]; pos.push(i * S - HALF, y, j * S - HALF); lo = min(lo, y); hi = max(hi, y); }
-    for (let j = b; j < b + T; j++) for (let i = a; i < a + T; i++) { const c = [j * N + i, j * N + i + 1, j * N + N + i, j * N + N + i + 1], v = [id(i, j), id(i + 1, j), id(i, j + 1), id(i + 1, j + 1)]; for (const t of [[0, 2, 1], [3, 1, 2]]) { if (t.some((q) => hole(c[q]))) continue; const f = t.map((q) => v[q]); all.push(...f); if (c.some((q) => under[q])) solid.push(...f); } }
+    for (let j = b; j < b + T; j++) for (let i = a; i < a + T; i++) { const c = [j * N + i, j * N + i + 1, j * N + N + i, j * N + N + i + 1], v = [id(i, j), id(i + 1, j), id(i, j + 1), id(i + 1, j + 1)]; for (const t of [[0, 2, 1], [3, 1, 2]]) { if (t.every((q) => hole(c[q]))) continue; const f = t.map((q) => v[q]); all.push(...f); if (c.some((q) => under[q])) solid.push(...f); } }
     const mx = (a + T / 2) * S - HALF, mz = (b + T / 2) * S - HALF, P = new Float32Array(pos.length); for (let i = 0; i < pos.length; i += 3) (P[i] = pos[i] - mx), (P[i + 1] = pos[i + 1]), (P[i + 2] = pos[i + 2] - mz);
     if (solid.length) col.add(new Shape(P, Uint16Array.from(solid), null, 4), mx, 0, mz); crust.push({ x: mx, z: mz, y: (lo + hi) / 2, r: hypot(T * 1.42, (hi - lo) / 2), pos: P, idx: Uint16Array.from(all), i: a, j: b });
   }
   yield 0.66;
   const w = { seed, mood, h, wet, path, biome, grass, col, limit: 480, deep: { halls, ways, mouths, shafts, upper, pools, lay, sun, L, under, E, cubes, crust, openings, worms: [] } };
+  // For the tests: how far inside the rock a point is (below nought) under the mountain's skin
+  w.deep.air = air;
   return yield* settleIn(w, { seed, r, n, rock, air, roofOver, roadNear, lakes, spots, outside: OUTSIDE, top, G });
 }
 function* scaled(g, a, b) { for (const v of g) yield mix(a, b, (v - 0.36) / 0.2); }

@@ -16,7 +16,7 @@ export class Shape {
       if (bounce?.(idx[i * 3], N3[1])) this.tags[i] = TAG.BOUNCE;
       for (let q = 0; q < 9; q++) { const a = q % 3, v = V9[q]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
     }
-    this.count = n; this.lo = lo; this.hi = hi;
+    this.count = n; this.lo = lo; this.hi = hi; this.solid = cell > 0; // cells are given only for rock cut from a mountain
     this.r = Math.hypot(Math.max(-lo[0], hi[0]), Math.max(-lo[2], hi[2]));
     const size = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
     const c = (this.c = cell || Math.max(0.5, Math.min(1.6, size / 24)));
@@ -38,7 +38,7 @@ export class Shape {
   face() { const t = V9, ux = t[3] - t[0], uy = t[4] - t[1], uz = t[5] - t[2], vx = t[6] - t[0], vy = t[7] - t[1], vz = t[8] - t[2], x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, l = Math.sqrt(x * x + y * y + z * z); N3[0] = x / l; N3[1] = y / l; N3[2] = z / l; return l; }
   cell(v, a) { const i = Math.floor((v - this.lo[a]) / this.c); return i < 0 ? 0 : i >= this.d[a] ? this.d[a] - 1 : i; }
   sphere(cx, cy, cz, r, fn) {
-    const { lo, hi, tags } = this, t = V9;
+    const { lo, hi, tags } = this, t = V9; let near = r, way = null; const front = this.solid ? [] : null;
     if (cx + r < lo[0] || cx - r > hi[0] || cy + r < lo[1] || cy - r > hi[1] || cz + r < lo[2] || cz - r > hi[2]) return;
     const [X, Y] = this.d, tick = ++this.tick, x0 = this.cell(cx - r, 0), x1 = this.cell(cx + r, 0), y0 = this.cell(cy - r, 1), y1 = this.cell(cy + r, 1), z0 = this.cell(cz - r, 2), z1 = this.cell(cz + r, 2);
     for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
@@ -54,10 +54,13 @@ export class Shape {
         const dx = cx - Q[0], dy = cy - Q[1], dz = cz - Q[2], d2 = dx * dx + dy * dy + dz * dz;
         if (d2 >= r * r) continue;
         const d = Math.sqrt(d2);
-        if (d < 1e-5) fn(nx, ny, nz, r, tag, Q[1]);
+        // Rock has an outside. Whoever has got just behind its nearest face is put back out, never pushed further in
+        if (front) { if (plane >= -1e-4) front.push([d < 1e-5 ? nx : dx / d, d < 1e-5 ? ny : dy / d, d < 1e-5 ? nz : dz / d, r - d, tag, Q[1]]); if (d < near - 1e-5 || (d < near + 1e-5 && plane >= -1e-4)) (near = d), (way = plane < -1e-4 && -plane > d * 0.98 ? [nx, ny, nz, r + d, tag, Q[1]] : null); }
+        else if (d < 1e-5) fn(nx, ny, nz, r, tag, Q[1]);
         else fn(dx / d, dy / d, dz / d, r - d, tag, Q[1]);
       }
     }
+    if (way) fn(...way); else if (front) for (const q of front) fn(...q);
   }
   // Nearest hit nearer than max: writes the triangle to this.hit and returns the distance.
   ray(ox, oy, oz, dx, dy, dz, max) {
@@ -164,7 +167,7 @@ export class Collider {
       const s = q.s, x = -ax, z = -az, lx = dx * q.cos - dz * q.sin, lz = dx * q.sin + dz * q.cos, d = q.shape.ray((x * q.cos - z * q.sin) / s, (oy - q.y) / s, (x * q.sin + z * q.cos) / s, lx, dy, lz, best / s) * s;
       if (d >= best - 1e-6) return;
       q.shape.load(q.shape.hit); q.shape.face();
-      const a = N3[0], b = N3[1], c = N3[2], f = a * lx + b * dy + c * lz > 0 ? -1 : 1;
+      const a = N3[0], b = N3[1], c = N3[2], f = a * lx + b * dy + c * lz > 0 && !q.shape.solid ? -1 : 1; // the skin of solid rock keeps its own side, so that nothing beneath it can be taken for a ledge
       best = d; n = [(a * q.cos + c * q.sin) * f, b * f, (c * q.cos - a * q.sin) * f]; tag = q.shape.tags ? q.shape.tags[q.shape.hit] : 0;
     };
     if (max < CELL) this.near(ox + (dx * max) / 2, oz + (dz * max) / 2, (max * Math.hypot(dx, dz)) / 2 + 0.01, seen);
