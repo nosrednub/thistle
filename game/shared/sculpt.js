@@ -21,7 +21,8 @@ export const crag = (r, x, y, z, rx, ry, rz, n = 14, deep = 0.72, F = frame(r)) 
   const m = min(rx, ry, rz) * 0.86, P = [];
   for (let i = 0; i < 6; i++) { const f = F[i >> 1], k = i % 2 ? 1 : -1; P.push([...unit([f[0] * k + r.range(-0.12, 0.12), f[1] * k + r.range(-0.12, 0.12), f[2] * k + r.range(-0.12, 0.12)]), r.range(deep - 0.06, 0.9)]); }
   for (let i = 0; i < n - 4; i++) { const v = 1 - (2 * (i + 0.5)) / (n - 4), a = i * 2.39996 + r.range(-0.5, 0.5), u = clamp(v + r.range(-0.25, 0.25), -1, 1), s = sqrt(1 - u * u); P.push([Math.cos(a) * s, u, Math.sin(a) * s, r.range(deep + 0.08, 0.99)]); }
-  return (a, b, c) => { const p = (a - x) / rx, q = (b - y) / ry, s = (c - z) / rz; let d = len(p, q, s) - 1; if (d > 0.6) return d * m; for (const k of P) { const e = p * k[0] + q * k[1] + s * k[2] - k[3], h = max(0.035 - abs(d - e), 0) / 0.035; d = max(d, e) + h * h * 0.00875; } return d * m; };
+  const L = Float64Array.from(P.flat()), last = L.length;
+  return (a, b, c) => { const p = (a - x) / rx, q = (b - y) / ry, s = (c - z) / rz; let d = sqrt(p * p + q * q + s * s) - 1; if (d > 0.6) return d * m; for (let i = 0; i < last; i += 4) { const e = p * L[i] + q * L[i + 1] + s * L[i + 2] - L[i + 3], t = 0.035 - abs(d - e); if (e > d) d = e; if (t > 0) { const h = t / 0.035; d += h * h * 0.00875; } } return d * m; };
 };
 // Three directions at right angles: the lie of the beds, and the two ways the rock cracks across them
 export const frame = (r, tilt = 0.3) => { const a = r.next() * 6.283, t = r.range(0.3, 1) * tilt, b = r.next() * 6.283, up = unit([Math.cos(b) * t, 1, Math.sin(b) * t]), u = unit(cross([Math.sin(a), 0, Math.cos(a)], up)); return [u, up, cross(u, up)]; };
@@ -33,10 +34,11 @@ export const joints = (key, F, size, amp, crack = 0.5, flat = 0.62) => {
     const wx = x + size * 0.28 * n.at3(x / size / 1.7, y / size / 1.7, z / size / 1.7), wz = z + size * 0.28 * n.at3(x / size / 1.7 + 31, y / size / 1.7, z / size / 1.7);
     const a = (wx * U[0] + y * U[1] + wz * U[2]) / size, b = (wx * V[0] + y * V[1] + wz * V[2]) / H, c = (wx * W[0] + y * W[1] + wz * W[2]) / size, I = Math.floor(a), J = Math.floor(b), K = Math.floor(c);
     let f1 = 9, f2 = 9, q = 0, q2 = 0, da = 0, db = 0, dc = 0;
+    const p0 = p[(I - 1) & 255], p1 = p[I & 255], p2 = p[(I + 1) & 255];
     for (let j = J - 1; j <= J + 1; j++) for (let k = K - 1; k <= K + 1; k++) for (let i = I - 1; i <= I + 1; i++) {
-      const h = p[p[p[i & 255] + (j & 255)] + (k & 255)], X = a - i - 0.5 - v[h] * 0.34, Y = b - j - 0.5 - v[h + 57] * 0.2, Z = c - k - 0.5 - v[h + 131] * 0.34;
+      const h = p[p[(i < I ? p0 : i > I ? p2 : p1) + (j & 255)] + (k & 255)], X = a - i - 0.5 - v[h] * 0.34, Y = b - j - 0.5 - v[h + 57] * 0.2, Z = c - k - 0.5 - v[h + 131] * 0.34, m = max(abs(X), abs(Y), abs(Z)); if (m > f2 * 1.0001) continue; // e is never less than m
       // Distance measured by the longest side makes blocks rather than bubbles
-      const e = max(abs(X), abs(Y), abs(Z)) * 0.72 + len(X, Y, Z) * 0.28; if (e < f1) { f2 = f1; q2 = q; f1 = e; q = h; da = X; db = Y; dc = Z; } else if (e < f2) (f2 = e), (q2 = h);
+      const e = m * 0.72 + sqrt(X * X + Y * Y + Z * Z) * 0.28; if (e < f1) { f2 = f1; q2 = q; f1 = e; q = h; da = X; db = Y; dc = Z; } else if (e < f2) (f2 = e), (q2 = h);
     }
     // Most joints are tight; about one in three has opened
     const o = v[(q ^ q2) + 91], g = max(0, 1 - (f2 - f1) / 0.13) * (o > 0.3 ? 1 : 0.12);
@@ -60,8 +62,9 @@ export class Sculpt {
   d(x, y, z, list = this.v) {
     let d = 1e3;
     for (let i = 0; i < list.length; i++) {
-      const v = list[i], k = v.k; let e = v.f(x, y, z);
-      if (v.cut) { e = -e; const h = max(k - abs(d - e), 0) / k; d = max(d, e) + h * h * k * 0.25; } else { const h = max(k - abs(d - e), 0) / k; d = min(d, e) - h * h * k * 0.25; }
+      const v = list[i], k = v.k; let e = v.f(x, y, z); if (v.cut) e = -e;
+      const t = k - abs(d - e), h = t > 0 ? t / k : 0; // only where the two are close do they blend
+      if (v.cut) (d = d > e ? d : e), h && (d += h * h * k * 0.25); else (d = d < e ? d : e), h && (d -= h * h * k * 0.25);
     }
     return this.rough && (d < 0 ? -d : d) < this.amp * 2.2 + 0.02 ? d + this.rough(x, y, z) : d;
   }
@@ -86,9 +89,11 @@ export class Sculpt {
       const o = at(i, j, k), a = f[o], b = f[o + 1], c = f[o + nx], d = f[o + nx + 1], u = o + nx * ny, e = f[u], g = f[u + 1], h = f[u + nx], m = f[u + nx + 1];
       const s = (a < 0) + (b < 0) + (c < 0) + (d < 0) + (e < 0) + (g < 0) + (h < 0) + (m < 0);
       if (s === 0 || s === 8) continue;
-      let n = 0, x = 0, y = 0, z = 0;
-      const X = (p, q, v, w) => { if (p < 0 !== q < 0) n++, (x += p / (p - q)), (y += v), (z += w); }, Y = (p, q, v, w) => { if (p < 0 !== q < 0) n++, (y += p / (p - q)), (x += v), (z += w); }, Z = (p, q, v, w) => { if (p < 0 !== q < 0) n++, (z += p / (p - q)), (x += v), (y += w); };
-      X(a, b, 0, 0); X(c, d, 1, 0); X(e, g, 0, 1); X(h, m, 1, 1); Y(a, c, 0, 0); Y(b, d, 1, 0); Y(e, h, 0, 1); Y(g, m, 1, 1); Z(a, e, 0, 0); Z(b, g, 1, 0); Z(c, h, 0, 1); Z(d, m, 1, 1);
+      // Where the surface crosses the twelve edges, on average
+      let n = 0, x = 0, y = 0, z = 0; const A = a < 0, C = b < 0, D = c < 0, E = d < 0, F = e < 0, G = g < 0, H = h < 0, M = m < 0;
+      if (A !== C) n++, (x += a / (a - b)); if (D !== E) n++, (x += c / (c - d)), y++; if (F !== G) n++, (x += e / (e - g)), z++; if (H !== M) n++, (x += h / (h - m)), y++, z++;
+      if (A !== D) n++, (y += a / (a - c)); if (C !== E) n++, (y += b / (b - d)), x++; if (F !== H) n++, (y += e / (e - h)), z++; if (G !== M) n++, (y += g / (g - m)), x++, z++;
+      if (A !== F) n++, (z += a / (a - e)); if (C !== G) n++, (z += b / (b - g)), x++; if (D !== H) n++, (z += c / (c - h)), y++; if (E !== M) n++, (z += d / (d - m)), x++, y++;
       id[o] = pos.length / 3;
       pos.push(x0 + (i + x / n) * S, y0 + (j + y / n) * S, z0 + (k + z / n) * S);
     }

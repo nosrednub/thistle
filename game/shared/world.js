@@ -1,9 +1,10 @@
 // A name becomes a world: land, landmarks, forests, ropes, rising air and hiding places.
 // Drawing, collision, sight and the referee all read this one description.
-import { Collider, Shape } from "./collide.js";
+import { Collider } from "./collide.js";
 import { makeLand, at, N, S, HALF, REGIONS } from "./land.js";
-import { MAKE, make } from "./kinds.js";
+import { kitList, piece, each } from "./pieces.js";
 import { leaning } from "./things.js";
+import { furnish } from "./hideouts.js";
 import { extras } from "./extras.js";
 import { realmOf, anyRealm, PREFIX } from "./realm.js";
 import { growSky } from "./sky.js";
@@ -49,15 +50,15 @@ export const FLORA = {
 };
 export const GRASS = { vale: 1, heath: 0.8, birch: 0.75, blossom: 0.85, deepwood: 0.42, coast: 0.85, marsh: 0.75, glen: 0.6, mesa: 0.18, peaks: 0.25 };
 
-export function* growWorld(seed) {
+// crew: helpers that make the heavy parts elsewhere (see pieces.js). Whoever gives one must answer a promise with what it brings.
+export function* growWorld(seed, crew = null) {
   seed = String(seed);
   const realm = realmOf(seed);
-  if (realm === "sky") return yield* growSky(seed);
-  if (realm === "deep") return yield* growDeep(seed);
+  if (realm === "sky") return yield* growSky(seed, crew);
+  if (realm === "deep") return yield* growDeep(seed, crew);
   const r = stream(seed, "world"), land = yield* makeLand(seed, WANTS.map((q) => ({ ...q }))), { h, wet, path, biome, regions, lake } = land, n = new Noise(seed, "plants"), mood = MOODS[[0, 0, 0, 1, 1, 1, 2, 2, 4, 4, 3][r.int(11)]];
   // ---- One of each thing, then a few variations of the common ones
-  const kit = {}; let done = 0;
-  for (const kind in MAKE) { kit[kind] = []; for (let v = 0; v < (EACH[kind] || (kind === "tower" ? 3 : 1)); v++) { const q = make(kind, seed, v); q.id = kind + v; if (!q.soft) { const y = q.mesh.pos; q.shape = new Shape(y, q.mesh.idx, q.bounce ? (i, ny) => q.bounce(y[i * 3 + 1], ny) : null); } kit[kind].push(q); } yield 0.78 + (++done / Object.keys(MAKE).length) * 0.14; }
+  const kit = {}, list = kitList(seed); for (const q of yield* each(crew, "kit", list.length, (i) => piece(seed, ...list[i]), 0.78, 0.92)) (kit[q.kind] ||= []).push(q);
   const col = new Collider(h, N, S), things = [], spots = [], lights = [], anchors = [], spins = [], places = [], items = [], ropes = [], height = (x, z) => col.height(x, z);
   const goods = stream(seed, "goods"), turn = (q, p) => { const c = cos(q.yaw), s = sin(q.yaw); return { x: q.x + (p.x * c + p.z * s) * q.s, y: q.y + p.y * q.s, z: q.z + (p.z * c - p.x * s) * q.s }; };
   const put = (kind, v, x, y, z, yaw = 0, s = 1, at = null) => {
@@ -191,6 +192,7 @@ export function* growWorld(seed) {
   };
   for (const q of [...starts, ...land.sites]) { w.home = q; w.spawns = gather(q); if (w.spawns.length === 8) break; }
   extras(w, seed, put, gather);
+  furnish(w, seed);
   yield 1;
   return w;
 }

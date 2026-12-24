@@ -7,7 +7,7 @@ import { stream, clamp, mix, smooth, Noise } from "./num.js";
 const { sqrt, abs, max, min, floor, ceil } = Math;
 export const CUBE = 35, GRIT = 0.78, WIDE = CUBE * GRIT;
 const FLAW = 0.36, SKIN = 0.06, AMP = FLAW * 1.5 + SKIN, B = 6, M = CUBE + 2;
-const soft = (a, b, k) => { const h = max(k - abs(a - b), 0) / k; return min(a, b) - h * h * k * 0.25; };
+const soft = (a, b, k) => { const t = k - abs(a - b), m = a < b ? a : b; if (!(t > 0)) return m; const h = t / k; return m - h * h * k * 0.25; };
 
 export class Rock {
   // top: the mountain's surface. rim: how far each point of that surface is from an opening (99 where there is none near).

@@ -5,7 +5,8 @@ import { merge, Joiner, MAT } from "../shared/sculpt.js";
 import { N, S, HALF, stream, ropeAt } from "../shared/world.js";
 import { spray } from "./paint.js";
 import { bakeSkins, forget, skins, LAY } from "./surface.js";
-import { TIERS, guess } from "./device.js";
+import { TIERS, Pace, guess } from "./device.js";
+import { sorry } from "./early.js";
 import { brinkMap, skyline, sunlit } from "./sky.js";
 import { delve, AIR, airU } from "./deep.js";
 
@@ -249,16 +250,17 @@ const CELLS = (G, cell) => `vec2 cellAt = tuft; vec2 rnd = vec2(hash(cellAt + 1.
 const PATCH = 8;
 function patches(m, G, cell, inner, grassy) {
   const g = m.geometry, R = (G * cell) / 2 * 0.97, wide = PATCH * cell, half = wide * 0.7072, reach = ceil(R / wide) + 1, most = (reach * 2 + 1) ** 2 * PATCH * PATCH, a = new THREE.InstancedBufferAttribute(new Float32Array(most * 2), 2).setUsage(THREE.DynamicDrawUsage), ball = new THREE.Sphere();
-  g.setAttribute("tuft", a); g.instanceCount = 0;
+  g.setAttribute("tuft", a); g.instanceCount = 0; let was = [0, 0];
   const lush = (w, x, z) => { const i0 = max(0, floor((x + HALF) / S)), j0 = max(0, floor((z + HALF) / S)), i1 = min(N - 1, ceil((x + wide + HALF) / S)), j1 = min(N - 1, ceil((z + wide + HALF) / S)); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (w.grass[j * N + i] > 0.02) return true; return false; };
   m.userData.comb = (w, box, e) => {
-    if (!m.visible) return; let n = 0; const p = a.array, bi = floor(e.x / wide), bj = floor(e.z / wide);
+    if (!m.visible) return; let n = 0, sum = 0; const p = a.array, bi = floor(e.x / wide), bj = floor(e.z / wide);
     for (let j = bj - reach; j <= bj + reach; j++) for (let i = bi - reach; i <= bi + reach; i++) {
       const x = i * wide, z = j * wide, cx = x + wide / 2, cz = z + wide / 2, d = hypot(cx - e.x, cz - e.z); if (d - half > R || (inner && d + half < inner * 0.62 - 1) || Math.abs(cx) > HALF - 4 || Math.abs(cz) > HALF - 4) continue;
       ball.center.set(cx, (w.field || w.height)(cx, cz) + 0.5, cz); ball.radius = half + 1.4; if (!box.intersectsSphere(ball) || (grassy && !lush(w, x, z))) continue;
-      const u = i * PATCH, v = j * PATCH; for (let b = 0; b < PATCH; b++) for (let c = 0; c < PATCH; c++) (p[n++] = u + c), (p[n++] = v + b);
+      sum = (Math.imul(sum, 31) + i * 4099 + j) | 0; const u = i * PATCH, v = j * PATCH; for (let b = 0; b < PATCH; b++) for (let c = 0; c < PATCH; c++) (p[n++] = u + c), (p[n++] = v + b);
     }
-    g.instanceCount = n >> 1; if (!n) return; a.clearUpdateRanges(); a.addUpdateRange(0, n); a.needsUpdate = true;
+    g.instanceCount = n >> 1; if (!n || (sum === was[0] && n === was[1])) return; was = [sum, n]; a.clearUpdateRanges(); // nothing to send while the same patches are in view
+    a.addUpdateRange(0, n); a.needsUpdate = true;
   };
   return m;
 }
@@ -416,7 +418,7 @@ export function buildWorld(w) {
       }
     },
     tick(t, focus) { wind.value = t; spins.forEach((m) => (m.rotation.z = t * 0.5)); charms.forEach((g, i) => { if (!g.visible) return; g.rotation.y = t * 0.9 + i; g.position.y = w.charms[i].y + Math.sin(t * 1.7 + i) * 0.07; }); const h = wild[w.regionAt(focus.x, focus.z).kind] || [1, 0.92, 0.7], u = motes.material.uniforms; u.hue.value.lerp(color.setRGB(...h), 0.02); u.amt.value = w.mood.night ? 0.9 : 0.42; },
-    dispose() { if (cave) cave.dispose(), (loose = null); root.traverse((m) => { if (m.geometry && !plates.includes(m.geometry)) m.geometry.dispose(); if (m.isInstancedMesh) m.dispose(); if (m.material && !shades.includes(m.material)) m.material.dispose(); }); shades.forEach((m) => m.dispose()); },
+    dispose() { for (const l of Object.values(w.kit)) for (const k of l) k.drawn?.dispose(); if (cave) cave.dispose(), (loose = null); root.traverse((m) => { if (m.geometry && !plates.includes(m.geometry)) m.geometry.dispose(); if (m.isInstancedMesh) m.dispose(); if (m.material && !shades.includes(m.material)) m.material.dispose(); }); shades.forEach((m) => m.dispose()); },
   };
   return root;
 }
@@ -428,11 +430,11 @@ export function propObject(k) { loose ||= stuff(); const m = new THREE.Mesh((k.d
 const QUAD = "varying vec2 v; void main() { v = uv; gl_Position = vec4(position.xy, 0., 1.); }";
 export class Stage {
   constructor(canvas) {
-    const gl = (this.gl = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" }));
+    let gl; try { gl = this.gl = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" }); } catch (e) { sorry("Thistle cannot draw here", "This browser is not letting the game use the graphics card (WebGL 2). Update the browser, or turn on hardware acceleration in its settings, then load the page again."); throw e; }
     gl.shadowMap.enabled = true;
     gl.shadowMap.type = THREE.PCFShadowMap; gl.shadowMap.autoUpdate = false;
     // How much this machine can take. Decided before anything is painted, then corrected in play.
-    this.best = guess(gl.getContext()); const asked = localStorage["hs.quality"]; this.auto = !["0", "1", "2"].includes(asked); this.level = this.auto ? min(this.best, +(localStorage["hs.auto"] ?? 2)) : +asked;
+    this.best = guess(gl.getContext()); const asked = localStorage["hs.quality"]; this.auto = !["0", "1", "2"].includes(asked); this.level = this.auto ? this.found() : +asked;
     bakeSkins(gl, TIERS[this.level].skins);
     canvas.addEventListener("webglcontextlost", (e) => (e.preventDefault(), (this.lost = true)));
     canvas.addEventListener("webglcontextrestored", () => { forget(); bakeSkins(gl, TIERS[this.level].skins); this.quality(this.auto ? "auto" : this.level); this.onrestored?.().finally(() => (this.lost = false)); });
@@ -471,7 +473,8 @@ export class Stage {
     this.flocks = [];
     this.open = 0; this.beat = 0;
     this.apply();
-    addEventListener("resize", () => this.resize());
+    // A tablet turned round may tell its new size a little late; a page zoomed, or moved to another screen, changes how fine it is
+    let late; const fit = () => { this.pace.fit(this.t.scale, devicePixelRatio); this.scale = this.pace.scale; this.resize(); }; addEventListener("resize", () => { fit(); clearTimeout(late); late = setTimeout(() => (innerWidth !== this.wide || innerHeight !== this.high) && fit(), 350); });
   }
   finish() {
     const half = { type: THREE.HalfFloatType };
@@ -557,15 +560,17 @@ export class Stage {
     }
   }
   resize() {
-    const { gl, cam } = this; gl.setPixelRatio(this.scale); gl.setSize(innerWidth, innerHeight);
+    const { gl, cam } = this; this.wide = innerWidth; this.high = innerHeight; gl.setPixelRatio(this.scale); gl.setSize(innerWidth, innerHeight);
     const w = max(2, Math.round(innerWidth * this.scale)), h = max(2, Math.round(innerHeight * this.scale)); this.frame.setSize(w, h); this.blur.forEach((b) => b.setSize(w >> 2, h >> 2)); const hw = (w + 1) >> 1, hh = (h + 1) >> 1; this.haze.setSize(hw, hh); this.grade.u.size.value.set(hw, hh); this.veil.u.ratio.value = innerWidth / innerHeight; this.veil.u.texel.value.set(1 / w, 1 / h);
     cam.aspect = innerWidth / innerHeight; this.grade.u.texel.value.set(1 / w, 1 / h); px.value = h; cam.updateProjectionMatrix();
   }
   // "auto", or 0 fast, 1 balanced, 2 best. Automatic starts from what the machine looks able to
   // do and moves from there. A chosen level stays, and only its sharpness gives way.
-  quality(q) { this.auto = q === "auto"; this.level = this.auto ? min(this.best, +(localStorage["hs.auto"] ?? 2)) : +q; this.apply(); }
-  apply() {
-    const t = (this.t = TIERS[this.level]), gl = this.gl; this.scale = min(devicePixelRatio, t.scale[1]); this.pace = { n: 0, sum: 0, good: 0, wait: 6, tried: 0 };
+  quality(q) { this.auto = q === "auto"; this.level = this.auto ? this.found() : +q; this.apply(); }
+  // The level this device was found to manage. After two days it is worth trying one better: it may only have been busy.
+  found() { const l = localStorage["hs.auto"], old = Date.now() - (localStorage["hs.autoAt"] || 0) > 1728e5; return min(this.best, l === undefined ? 2 : +l + (old ? 1 : 0)); }
+  apply(keep = false) {
+    const t = (this.t = TIERS[this.level]), gl = this.gl; this.pace = new Pace({ scale: t.scale, dpr: devicePixelRatio, at: keep ? this.scale : t.scale[1], drop: this.auto && this.level > 0, want: this.pace?.want }); this.scale = this.pace.scale;
     bakeSkins(gl, t.skins);
     this.frame?.dispose(); this.frame = new THREE.WebGLRenderTarget(4, 4, { ...(t.rich ? { type: THREE.HalfFloatType } : { type: THREE.UnsignedInt101111Type, format: THREE.RGBFormat }), depthTexture: new THREE.DepthTexture(4, 4), samples: t.samples });
     this.grade.u.frame.value = this.frame.texture; this.grade.u.depth.value = this.veil.u.depth.value = this.frame.depthTexture;
@@ -574,17 +579,11 @@ export class Stage {
     this.lawns(); this.resize();
   }
   lawns() { const W = this.world?.userData; if (!W) return; W.lite(!this.t.rich); W.lawn.forEach((m, i) => { m.visible = i < 2 ? this.t.blades[i] > 0 : this.t.bits; m.userData.thin?.(this.t.blades[i]); }); }
-  // Aim for sixty a second. Give up a little sharpness when it falls short, and try for it again
-  // later, waiting longer each time that does not work out.
+  // Is this a frame to draw? See Pace: it says when to give up sharpness, or a level of picture.
   steady(dt) {
-    const p = this.pace; if (dt > 0.2 || document.hidden) return void (p.n = p.sum = 0);
-    p.sum += dt; if (++p.n < 45) return; const ms = (p.sum / p.n) * 1000; p.n = p.sum = 0;
-    const [lo, hi] = this.t.scale, top = min(devicePixelRatio, hi);
-    if (ms > 19.5) {
-      p.good = 0; if (p.tried) (p.wait = min(120, p.wait * 2.5)), (p.tried = 0);
-      if (this.scale > lo + 0.01) (this.scale = max(lo, this.scale * (ms > 28 ? 0.8 : 0.9))), this.resize();
-      else if (this.auto && this.level > 0 && ++p.low > 2) { this.level--; localStorage["hs.auto"] = this.level; this.apply(); } else p.low ??= 0;
-    } else { p.low = 0; p.good += 0.75; if (p.good > 4) p.tried = 0; if (this.scale < top - 0.01 && p.good > p.wait) (this.scale = min(top, this.scale * 1.1)), (p.good = 0), (p.tried = 1), this.resize(); }
+    const p = this.pace, was = p.scale, say = p.frame(dt, document.hidden); if (say === "scale" || p.scale !== was) (this.scale = p.scale), this.resize();
+    if (say === "drop") { this.level--; localStorage["hs.auto"] = this.level; localStorage["hs.autoAt"] = Date.now(); this.apply(true); }
+    return say !== "hold";
   }
   load(w) {
     if (this.world) (this.scene.remove(this.world), this.world.userData.dispose());
@@ -602,8 +601,10 @@ export class Stage {
     const m = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: this.w.mood.night ? 0xcfe0ff : 0x2a2430, side: THREE.DoubleSide }), n); m.frustumCulled = false; this.scene.add(m); this.flocks.push({ m, t: 0, b: Array.from({ length: n }, (_, i) => ({ a: i * 2.4, r: 0.6 + Math.random() * 2, up: 4 + Math.random() * 3.5, s: 0.8 + Math.random() * 0.7, x: at.x, y: at.y + 0.4, z: at.z })) });
   }
   fly(dt) { const o = (this.o ||= new THREE.Object3D()); this.flocks = this.flocks.filter((f) => { f.t += dt; f.b.forEach((b, i) => { const a = b.a + f.t * (0.9 + b.s * 0.4), r = b.r + f.t * 1.9; o.position.set(b.x + Math.cos(a) * r, b.y + b.up * f.t * (1 - f.t * 0.028), b.z + Math.sin(a) * r); o.rotation.set(0, -a, Math.sin(f.t * 17 + i) * 0.15); o.scale.set(1, 1, 1).multiplyScalar(1.5 * b.s); o.scale.x *= 0.45 + 0.55 * Math.abs(Math.cos(f.t * 11 + i)); o.updateMatrix(); f.m.setMatrixAt(i, o.matrix); }); f.m.instanceMatrix.needsUpdate = true; if (f.t < 13) return true; this.scene.remove(f.m); f.m.geometry.dispose(); f.m.dispose(); return false; }); }
+  // Could somebody standing here be in the picture, or throw a shadow into it?
+  sees(p) { const c = this.cam, b = (this.eyeBox ||= new THREE.Frustum()), m = (this.eyeMat ||= new THREE.Matrix4()); if (hypot(p.x - c.position.x, p.y - c.position.y, p.z - c.position.z) < 24) return true; b.setFromProjectionMatrix(m.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse)); const s = (this.eyeBall ||= new THREE.Sphere(new THREE.Vector3(), 4)); s.center.set(p.x, p.y + 1, p.z); return b.intersectsSphere(s); }
   draw(focus, t, dt, { blocked = false, bodies = [] } = {}) {
-    const { gl, cam } = this, step = min(dt, 0.1), W = this.world?.userData; if (!W || this.lost) return;
+    const { gl, cam } = this, step = min(dt, 0.1), W = this.world?.userData; this.drew = !!W && !this.lost && this.steady(dt); if (!this.drew) return;
     W.tick(t, focus); W.cave?.air(this, focus); this.fly(step); this.open += ((blocked ? 1 : 0) - this.open) * (1 - Math.exp(-(blocked ? 16 : 7) * step));
     cutAt.value.set(focus.x, focus.y + (focus.h < 1 ? 0.4 : 0.75), focus.z, this.open < 0.02 ? 0 : this.open); cutFeet.value = focus.y; eye.value.copy(cam.position);
     touch.value.forEach((v, i) => (bodies[i] ? v.set(bodies[i].x, bodies[i].y, bodies[i].z, min(1.6, hypot(bodies[i].vx || 0, bodies[i].vz || 0) * 0.25)) : v.set(0, -99, 0, 0)));
@@ -619,7 +620,6 @@ export class Stage {
     gl.setRenderTarget(this.frame); gl.render(this.scene, cam);
     const s = this.smear.u; s.src.value = this.frame.texture; s.cut.value = 1.15; s.dir.value.set(4 / this.frame.width, 0); gl.setRenderTarget(this.blur[0]); gl.render(this.smear, this.flat); s.src.value = this.blur[0].texture; s.cut.value = 0; s.dir.value.set(0, 4 / this.frame.height); gl.setRenderTarget(this.blur[1]); gl.render(this.smear, this.flat);
     if (this.t.lens && this.sun.shadow.map) { const e = this.veil.u; e.shadow.value = this.sun.shadow.map.depthTexture; e.toSun.value.copy(this.sun.shadow.matrix); gl.setRenderTarget(this.haze); gl.render(this.veil, this.flat); } gl.setRenderTarget(null); gl.render(this.grade, this.flat);
-    this.steady(dt);
   }
   // ---- Footprints and smoke -------------------------------------------------------------
   wipe() {

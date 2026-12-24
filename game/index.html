@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
 <title>Thistle</title>
-<meta name="description" content="Hide and seek, tag, star hunts and sardines on huge islands that are never the same twice. Play in your browser, alone or with up to seven friends." />
+<meta name="description" content="Hide and seek, tag, star hunts, sardines and a sleeping bear on huge islands that are never the same twice. Play in your browser, alone or with up to seven friends." />
 <link rel="icon" href="data:," />
 <style>
   :root { --night: #12232b; --glass: #12232be6; --cream: #fbf1dc; --soft: #c9d3cc; --gold: #f2bd57; --rust: #d9542f; --line: #fbf1dc2e; --serif: "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif; font: 16px/1.45 system-ui, sans-serif; color: var(--cream); }
@@ -28,7 +28,7 @@
   .error { color: #ffb39a; font-size: 14px; min-height: 1.4em; }
   [hidden] { display: none !important; }
   /* Title */
-  #title { position: fixed; inset: 0; display: grid; grid-template-columns: minmax(300px, 430px) 1fr; grid-template-rows: 100vh; background: linear-gradient(90deg, #0d1c23e8 0%, #0d1c23b0 32%, #0d1c2300 58%); overflow: auto; }
+  #title { position: fixed; inset: 0; display: grid; grid-template-columns: minmax(300px, 430px) 1fr; grid-template-rows: 100vh; grid-template-rows: 100dvh; background: linear-gradient(90deg, #0d1c23e8 0%, #0d1c23b0 32%, #0d1c2300 58%); overflow: auto; }
   #title form { padding: clamp(20px, 5vh, 56px) 24px 24px clamp(20px, 4vw, 60px); display: grid; gap: 12px; align-content: safe center; overflow: auto; }
   #title h1 { font-size: clamp(38px, 8.4vh, 68px); line-height: 0.98; letter-spacing: -0.015em; }
   #title .sub { color: var(--soft); font-size: 17px; max-width: 34ch; }
@@ -124,7 +124,7 @@
       <button type="button" class="go" id="host">Play with friends<small>Open a room and send them the link</small></button>
       <div class="row"><input id="code" maxlength="5" autocomplete="off" spellcheck="false" placeholder="Room code" aria-label="Room code" /><button type="submit" id="join" style="font-size:16px;padding:10px 14px;text-align:center;flex:0 0 130px">Join</button></div>
       <button type="button" id="learn">Learn to play<small>Climb, glide, ropes and hiding, one thing at a time</small></button>
-      <button type="button" id="solo">Explore or practice alone<small>Wander, find hidden critters, or race for the stars</small></button>
+      <button type="button" id="solo">Explore or practice alone<small>Wander, find hidden critters, race for the stars, or creep past a sleeping bear</small></button>
       <button type="button" id="tocontrols">Controls<small>Keyboard, controller and touch. Change any key</small></button>
       <button type="button" id="daily">World of the day<small>The same world for everybody today</small></button>
     </div>
@@ -141,7 +141,7 @@
       <div id="after" hidden><div id="results"></div><canvas id="replay" aria-label="The round again, from above"></canvas></div>
       <div id="invite"><h2>Room <span id="roomcode"></span></h2><p style="margin:4px 0 10px">Send this link. Friends open it and press Join.</p><div class="row"><input id="link" readonly aria-label="Invite link" /><button id="copy" style="flex:0 0 130px">Copy link</button></div><div class="row" style="margin-top:10px;align-items:center"><p id="checked" role="status" data-mood="wait"></p><button id="recheck" style="flex:0 0 130px">Check again</button></div></div>
       <div id="hostbox" style="display:grid;gap:16px">
-        <div class="modes"><button id="mhide">Hide and Seek<small>Cross the island, hide well, and be the last one found. One to eight players.</small></button><button id="mstars">Star Hunt<small>Twelve stars come down around the campfire. Climb, glide and swim to them all. One to eight.</small></button><button id="msardines">Sardines<small>One hides and everyone looks. Find them, and squeeze in too. Three to eight.</small></button><button id="mtag">Tag<small>A ring around the campfire. Get rid of “it”. Two to eight.</small></button></div>
+        <div class="modes"><button id="mhide">Hide and Seek<small>Cross the island, hide well, and be the last one found. One to eight players.</small></button><button id="mstars">Star Hunt<small>Twelve stars come down around the campfire. Climb, glide and swim to them all. One to eight.</small></button><button id="mhoney">Honey Hush<small>An old bear is asleep beside its honey. Tiptoe in, carry the pots away, and freeze when the snoring stops. One to eight.</small></button><button id="msardines">Sardines<small>One hides and everyone looks. Find them, and squeeze in too. Three to eight.</small></button><button id="mtag">Tag<small>A ring around the campfire. Get rid of “it”. Two to eight.</small></button></div>
         <div class="row" id="hidebox"><label>Time to hide <select id="hidet"><option value="60">1 minute</option><option value="120">2 minutes</option><option value="180">3 minutes</option><option value="300">5 minutes</option></select></label><label>Time to seek <select id="seekt"><option value="0">No limit</option><option value="300">5 minutes</option><option value="600">10 minutes</option><option value="900">15 minutes</option><option value="1500">25 minutes</option></select></label><label>Help for seekers <select id="clues"><option value="few">A little</option><option value="some">Some</option><option value="many">Plenty</option></select></label></div>
         <div class="row" id="ttag"><label>Length <select id="tagt"><option value="120">2 minutes</option><option value="240">4 minutes</option><option value="480">8 minutes</option></select></label></div>
         <label class="check"><input type="checkbox" id="even" /> Everyone moves the same, whatever their character</label>

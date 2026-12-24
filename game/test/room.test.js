@@ -211,3 +211,16 @@ test("somebody stuck is taken to the nearest campfire, but not again and again",
   const t = table(2); quick(t, { seek: 0 }); t.run(11); const p = t.room.list("hider")[0], near = () => Math.min(...t.room.world.hearths.map((h) => Math.hypot(h.x - p.s.x, h.z - p.s.z)));
   p.s = { ...p.s, x: p.s.x + 70, y: 300 }; t.room.receive(p.id, { type: "unstick" }); assert.ok(near() < 8); p.s = { ...p.s, x: p.s.x + 70, y: 300 }; const x = p.s.x; t.room.receive(p.id, { type: "unstick" }); assert.equal(p.s.x, x);
 });
+
+test("a room goes on under a new host when the old one leaves", () => {
+  const before = { settings: { mode: "tag", hide: 45 }, players: [{ id: "host", score: 9 }, { id: "pa", score: 4 }, { id: "pb", score: 2 }] }, out = [];
+  const room = new Room((id, m) => out.push([id, m]), { seed: "Amber", before });
+  const spot = room.world.hearths[1].spots[0], at = { x: spot.x, y: spot.y, z: spot.z, yaw: 1 };
+  room.join("host", "Bo", 0, 1, { id: "pa", seed: "Amber", at });
+  assert.equal(room.settings.mode, "tag"); assert.equal(room.settings.hide, 45); assert.equal(room.settings.seed, "Amber");
+  const p = room.players.get("host"); assert.equal(p.score, 4); assert.ok(Math.hypot(p.s.x - at.x, p.s.z - at.z) < 0.01, "stays where they stood");
+  assert.equal(out.find(([, m]) => m.type === "welcome")[1].back, true);
+  room.join("px", "Cy", 0, 0, { id: "pb", seed: "Moss", at }); const q = room.players.get("px");
+  assert.equal(q.score, 2); assert.ok(Math.hypot(q.s.x - at.x, q.s.z - at.z) > 1, "a place on another island means nothing here");
+  for (const was of ["x", { id: "no" }, { id: "pb", seed: "Amber", at: { x: "a", y: NaN, z: 1e9 } }, { id: "pb", seed: "Amber", at: "here" }]) { const id = "p" + Math.random(); room.join(id, "Di", 0, 0, was); const s = room.players.get(id).s; assert.ok([s.x, s.y, s.z].every(Number.isFinite)); room.leave(id); }
+});

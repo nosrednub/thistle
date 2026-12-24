@@ -11,6 +11,7 @@ const MARKS = {
   mine: [svg(`<circle cx="12" cy="12" r="9.5" fill="${AREA}44" stroke="${AREA}" stroke-width="3"/>`), "Where they are looking", "Seekers can see this circle, and know you are inside it. It shrinks as time passes."],
   den: [svg('<circle cx="12" cy="12" r="8" fill="#8fd8c899" stroke="#2f8c80" stroke-width="3"/>'), "Your den", "Leave it and birds give you away, except when you slip away."],
   ring: [svg('<circle cx="12" cy="12" r="9.5" fill="#ffcf5a44" stroke="#e0a93a" stroke-width="3"/>'), "The edge of the game", "Stay inside it while you play Tag."],
+  lair: [svg('<circle cx="12" cy="12" r="9.5" fill="#ffb52e44" stroke="#d98a10" stroke-width="3"/>'), "The sleeping bear", "Its honey is in the middle. Carry pots out past the edge."],
   stars: [svg('<path d="m12 2 3 7 7 .6-5.4 4.8 1.7 7.2L12 17.7 5.7 21.6l1.7-7.200L2 9.600 9 9Z" fill="#ffcf4a" stroke="#7a4a10" stroke-width="1.6"/>'), "A star", "Touch it to take it."],
   friend: [PAW("#3f8a4c"), "An animal in trouble", "Seekers can help it, and it will help them look."],
   guide: [PAW("#f2b632"), "An animal showing the way", "It is heading for somewhere near a hider. Follow it."],
@@ -24,7 +25,7 @@ const MARKS = {
 const row = (k) => { const [i, name, what] = MARKS[k]; return `<dt>${i}</dt><dd><b>${name}</b>${what}</dd>`; };
 // Only what is on the map this moment.
 export function key(o, hiding) {
-  const has = [[1, "you"], [o.people.length > 1, "others"], [o.rumours.length, hiding ? "mine" : "area"], [o.den, "den"], [o.ring, "ring"], [o.stars.length, "stars"], [o.friends.some((q) => !q.free), "friend"], [o.friends.some((q) => q.free), "guide"], [o.birds.length, "birds"], [o.pin, "pin"], [o.fires.some((f) => f.found || f.meet), "fire"], [o.fires.some((f) => !f.found && !f.meet), "cold"], [1, "rope"], [1, "wind"]];
+  const has = [[1, "you"], [o.people.length > 1, "others"], [o.rumours.length, hiding ? "mine" : "area"], [o.den, "den"], [o.ring && !o.ring.lair, "ring"], [o.ring?.lair, "lair"], [o.stars.length, "stars"], [o.friends.some((q) => !q.free), "friend"], [o.friends.some((q) => q.free), "guide"], [o.birds.length, "birds"], [o.pin, "pin"], [o.fires.some((f) => f.found || f.meet), "fire"], [o.fires.some((f) => !f.found && !f.meet), "cold"], [1, "rope"], [1, "wind"]];
   return has.filter(([a]) => a).map(([, k]) => row(k)).join("");
 }
 const bars = '<span class="bars"><i style="background:#ffd66b"></i><i style="background:#ffb04e"></i><i style="background:#ff8a3c"></i><i></i><i></i></span>';
@@ -51,6 +52,10 @@ const FIRST = [
   ["den", (s) => s.hiding && s.den, "This is your den, the green circle on your map. If you leave it, birds fly up and give you away. You may slip away once a round."],
   ["mine", (s) => s.hiding && s.area, "The orange circle on your map is where the seekers are looking. They know you are inside it, and it shrinks as time passes."],
   ["friend", (s) => s.seeking && s.friend, "Something small needs help close by: the green paw on your map. Stop to help it, and it will show you the way towards somebody hiding."],
+  ["statue", (s) => s.statue, "You are one of the stone animals now. Keep still. Your eyes blink now and then, so somebody who looks closely can tell, and whoever comes near enough to touch you finds you."],
+  ["garden", (s) => s.garden, "These animals are stone, but hiders can stand among them. Look for eyes that blink, or for one that was not there before. Go close to be sure."],
+  ["rolls", (s) => s.rolls, "Round stones roll. Lean on one to push it along. Behind it is a hollow: step in, roll the stone across and you are hidden. Anybody can always push it aside again."],
+  ["shut", (s) => s.shut, "You can see out between the slats, and nobody can see you. If somebody pulls at the door you hold it shut for three seconds, and they will know. Walk to step out."],
   ["birds", (s) => s.seeking && s.birds, "Birds fly up when somebody leaves their den. The place is marked on your map for a short while."],
   ["tired", (s) => s.tired, "The bar is red because you are worn out. Stand on firm ground until it fills up."],
   ["strength", (s) => s.strength < 0.7, "The green bar is your strength. Climbing and gliding use it up, and it comes back on firm ground."],

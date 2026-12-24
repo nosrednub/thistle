@@ -1,6 +1,6 @@
 # Thistle
 
-Third-person hide-and-seek, tag, star hunts and sardines on a whole generated island, for one to eight people.
+Third-person hide-and-seek, tag, star hunts, sardines and honey raids on a whole generated island, for one to eight people.
 
 ## Run it
 
@@ -44,7 +44,7 @@ If you are wedged somewhere and keep trying to move, the game puts you on open g
 
 1. Choose **Play with friends**. A test visitor tries your room and the menu says **Ready** when they got in.
 2. Open the link on a phone using mobile data, not your Wi-Fi. If that joins, a friend elsewhere very likely can too.
-3. Send the link. Keep the game open on the host's screen, since the room lives there.
+3. Send the link. Keep the game open on the host's screen, since the room lives there. If the host leaves, somebody else takes over.
 
 If somebody is told the versions differ, both of you reload the page. An older iPad starts on the Fast picture.
 
@@ -52,13 +52,15 @@ If somebody is told the versions differ, both of you reload the page. An older i
 
 Each is clearly better at something and a little worse at something else. All numbers are in `shared/cast.js`. The host can switch the differences off.
 
+They are different sizes too, from a mouse about half as tall as a rabbit to a bear half as tall again. Small ones are harder to see. Everybody can squeeze down as low as a rabbit, so no hiding place is out of reach for anyone.
+
 | | Best at | Weaker at |
 | --- | --- | --- |
 | Rabbit | Jumping | Tires quickly on a wall |
 | Fox | Running | Climbing |
 | Cat | Climbing, and landing without a stumble | Swimming |
-| Bear | Carrying at full speed, and falls | Jumping |
-| Mouse | Leaving no prints, stirring few bushes, crawling | Running |
+| Bear | Carrying at full speed, and falls | Jumping, low doors, and staying out of sight |
+| Mouse | Walking where others crawl, leaving no prints, stirring few bushes | Running |
 | Frog | Swimming, and hiding under water without bubbles | Gliding |
 | Badger | Stamina | Running |
 | Raccoon | Ropes and ladders, five acorns | Swimming |
@@ -86,6 +88,13 @@ There are up to nine campfires. Sit at one for a moment and you tire half as fas
 - **Animals in trouble** wait around the island: a robin caught in brambles, fireflies shut in a jar, a squirrel that has lost its acorn. A seeker who stays beside one for a moment frees it and is shown the way towards a hider. The robin flies ahead and waits, the fireflies drift off and fade, and the squirrel chatters near by. None goes to the exact place, and hiders are told when one has been helped. An animal in need within 60 metres is a green paw on the map.
 - **Charms** glow in hard-to-reach places. For a hider, Frost stops every wisp feeling them for 75 seconds, Echo lays a false trail and Feather gives one more slip away. For a seeker the same charms are Ember (shrinks the search area), Owl (points the way) and Gust (throws you into the sky).
 
+Places to hide that you work yourself, each with its label over it:
+
+- **Wardrobes** shut behind you, and you look out between the slats. Somebody pulling at the door has to keep at it for three seconds.
+- **Beds, laid tables, benches and sideboards** have room underneath. A cloth hides you from anybody who does not crouch to look, and stirs when you go under.
+- **Round stones** in caves and by hollow rocks roll when you lean on them. Roll one across from inside. Anybody can always push it aside.
+- **Gardens of stone animals** have empty plinths. Hide on one and you are a statue, but your eyes blink.
+
 In leaves or long grass a curled-up hider is all but invisible until somebody nearly treads on them. A thrown acorn sounds like somebody moving. Afterwards a map replays the round, and playing earns hats, kept in your browser.
 
 **World of the day** gives everyone the same island and the same three critters, against the clock. It changes at midnight UTC.
@@ -93,6 +102,10 @@ In leaves or long grass a curled-up hider is all but invisible until somebody ne
 ## Star Hunt
 
 Twelve stars come down around the campfire: on rooftops, along ropes, in rising air and in hiding places. Alone it is a race against your best time at that fire. Together, the most stars wins.
+
+## Honey Hush
+
+An old bear snores beside its honey, somewhere near the campfire. Creep into the ring, touch the heap to take a pot, and carry it out. Running close by makes the bear sleep lightly; crouching makes no sound. When the snoring stops you have two seconds to freeze or get out of its sight. Anyone it sees moving puts the pot back and has to leave the ring before trying again. Alone it is a race against your best time. Together, the most pots wins.
 
 ## Sardines
 
@@ -113,10 +126,12 @@ A ring around the campfire, everybody in plain sight. Whoever is "it" reaches ou
 | `shared/controller.js` | Movement at a fixed 60 steps a second. All tuning is in `TUNE` |
 | `shared/extras.js` | Campfires, the newer hiding places, and where stars come down |
 | `shared/cast.js` | What each character is good at |
+| `shared/honey.js`, `client/honey.js` | The sleeping bear: when it wakes, who it sees, and the pots |
 | `shared/things.js` | Rules for doors, ladders, crates and boats, shared by the referee and every page |
 | `shared/room.js` | The referee: phases, dens, search areas, charms, who can be seen. No network code |
 | `client/net.js` | Runs the referee in the host's browser and connects guests over WebRTC, on two lines: one in order, one for positions. Brings back a guest whose link drops |
-| `client/rabbit.js` | The eight characters, posed by code, with hands and feet placed on real surfaces |
+| `client/rabbit.js` | The eight characters: bodies, fur and clothes |
+| `client/gait/` | How they move. `table.js` holds each animal's own gaits, poses, climb, leap and fidgets, and explains how to tune them. `/dev/rabbit.html` shows every state, `dev/gait-check.mjs` measures sliding feet and jumps |
 | `client/view.js` | Land, foliage, grass, water, sky, light and the film grade |
 | `client/surface.js`, `paint.js` | Bark, thatch, turf and the rest, painted in code, and a solid block of rock that boulders are cut from. `/dev/skins.html` shows them |
 | `client/device.js` | The three levels of picture, and a first guess at which suits the device |
@@ -126,7 +141,7 @@ A ring around the campfire, everybody in plain sight. Whoever is "it" reaches ou
 
 ## Known limits
 
-- The host's browser is the server. If the host leaves, the room closes. A guest who drops has a minute to come back to the same place, and the game tries by itself.
+- The host's browser is the server. If the host leaves, the next player becomes the host within a second or two: everybody keeps their place, points and settings, only the round is lost, and the room gets a new code. If the host vanishes without a word (a crash, a dead battery), the others wait about a minute for them first, and check that the old room is really gone. A guest who drops has a minute to come back to the same place, and the game tries by itself.
 - Others are drawn about 160 milliseconds behind on one machine, plus the time messages take between you. A host who tampers with their own page could cheat.
 - A guest's browser is not told where a hider is unless the seeker could see them or is within 3 metres. Wisp and search area messages are deliberately vague.
 - Browsers find each other through PeerJS's free public service. Some work and school networks block direct connections, and there is no relay to fall back on.

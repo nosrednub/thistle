@@ -2,12 +2,12 @@
 // It draws on its own random numbers and comes last, so every island keeps its shape and name.
 import { stream } from "./num.js";
 const { sin, cos, PI, hypot, max, min, floor, abs } = Math, flat = (a, b) => hypot(a.x - b.x, a.z - b.z);
-const N = 513, S = 2, HALF = 512, cell = (x, z) => min(N - 1, max(0, floor((z + HALF) / S + 0.5))) * N + min(N - 1, max(0, floor((x + HALF) / S + 0.5)));
+const N = 513, S = 2, HALF = 512; export const cell = (x, z) => min(N - 1, max(0, floor((z + HALF) / S + 0.5))) * N + min(N - 1, max(0, floor((x + HALF) / S + 0.5)));
 
 // Nothing that is already here may be buried: hiding places, charms, ends of ropes, rising air.
-const taken = (w, x, y, z, r) => { const q = { x, z }, by = (o, k = 0) => flat(o, q) < r + k && abs(o.y - y) < 4; return w.spots.some((o) => by(o, 0.6)) || w.charms.some((o) => by(o, 0.8)) || w.spawns.some((o) => by(o, 1)) || w.ropes.some((o) => by(o.a, 1.2) || by(o.b, 1.2)) || w.updrafts.some((o) => flat(o, q) < r + o.r); };
+export const taken = (w, x, y, z, r) => { const q = { x, z }, by = (o, k = 0) => flat(o, q) < r + k && abs(o.y - y) < 4; return w.spots.some((o) => by(o, 0.6)) || w.charms.some((o) => by(o, 0.8)) || w.spawns.some((o) => by(o, 1)) || w.ropes.some((o) => by(o.a, 1.2) || by(o.b, 1.2)) || w.updrafts.some((o) => flat(o, q) < r + o.r); };
 // Is there level, dry, open ground of this size here?
-function open(w, x, z, r, tall = 9, level = 0.9) {
+export function open(w, x, z, r, tall = 9, level = 0.9) {
   const { col } = w, y = w.height(x, z); if (hypot(x, z) > 470 || y < max(0, w.water(x, z)) + 0.7) return null;
   for (let i = 0; i < 9; i++) { const u = x + (i ? cos(i * 0.785) * r : 0), v = z + (i ? sin(i * 0.785) * r : 0), h = w.height(u, v); if (abs(h - y) > r * 0.24 + 0.12 || col.slope(u, v)[1] < level || col.touches(u, h + 0.75, v, 0.5) || col.touches(u, h + 1.7, v, 0.5)) return null; }
   if (!col.clear(x, y + 1, z, x, y + tall, z) || w.items.some((q) => flat(q, { x, z }) < r + 0.9) || taken(w, x, y, z, r)) return null;
@@ -64,7 +64,7 @@ export function starfield(w, at, salt = 0) {
   const fill = (list, n, make) => { for (const q of r.shuffle(list.slice())) { if (n <= 0) return; if (add(make(q))) n--; } };
   fill(w.ropes.filter((q) => !q.steep && near({ x: (q.a.x + q.b.x) / 2, z: (q.a.z + q.b.z) / 2 }, 0, 200)), 2, ({ a, b, sag }) => { const u = r.range(0.35, 0.65); return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u - 4 * sag * u * (1 - u) - 1, z: a.z + (b.z - a.z) * u, how: "rope" }; });
   fill(w.updrafts.filter((q) => near(q, 0, 230)), 2, (q) => ({ x: q.x, y: q.y + min(26, (q.h - q.y) * 0.62), z: q.z, how: "wind" }));
-  fill([...w.things, ...w.flora].filter((q) => q.k.shape && !q.k.soft && q.k.kind !== "isle" && near(q, 12, 170) && q.k.shape.hi[1] * q.s > 3.4), 4, (q) => { const up = w.headroom ? w.headroom(q) : 70, h = w.col.ray(q.x, q.y + up, q.z, 0, -1, 0, up + 10); return h && h.y > q.y + 3 && h.ny > 0.35 ? { x: q.x, y: h.y + 1, z: q.z, how: "top" } : null; });
-  fill(w.spots.filter((q) => near(q, 14, 190) && !["bush", "grass"].includes(q.owner)), 12 - out.length, (q) => ({ x: q.x, y: q.y + 0.75, z: q.z, how: "nook" }));
+  fill([...w.things, ...w.flora].filter((q) => !q.added && q.k.shape && !q.k.soft && q.k.kind !== "isle" && near(q, 12, 170) && q.k.shape.hi[1] * q.s > 3.4), 4, (q) => { const up = w.headroom ? w.headroom(q) : 70, h = w.col.ray(q.x, q.y + up, q.z, 0, -1, 0, up + 10); return h && h.y > q.y + 3 && h.ny > 0.35 ? { x: q.x, y: h.y + 1, z: q.z, how: "top" } : null; });
+  fill(w.spots.filter((q) => !q.added && near(q, 14, 190) && !["bush", "grass"].includes(q.owner)), 12 - out.length, (q) => ({ x: q.x, y: q.y + 0.75, z: q.z, how: "nook" }));
   return out.slice(0, 12).map(({ x, y, z, how }) => ({ x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, z: Math.round(z * 100) / 100, how }));
 }

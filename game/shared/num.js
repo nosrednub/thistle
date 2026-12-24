@@ -38,7 +38,7 @@ export class Noise {
     const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z), p = this.p, v = this.v, a = X & 255, b = Y & 255, c = Z & 255;
     x -= X; y -= Y; z -= Z; x = x * x * (3 - 2 * x); y = y * y * (3 - 2 * y); z = z * z * (3 - 2 * z);
     const A = p[a] + b, B = p[a + 1] + b, AA = p[A] + c, AB = p[A + 1] + c, BA = p[B] + c, BB = p[B + 1] + c;
-    const e = (i, j) => v[i] + (v[j] - v[i]) * x, q0 = e(AA, BA), q1 = e(AB, BB), q2 = e(AA + 1, BA + 1), q3 = e(AB + 1, BB + 1), r0 = q0 + (q1 - q0) * y;
+    const q0 = v[AA] + (v[BA] - v[AA]) * x, q1 = v[AB] + (v[BB] - v[AB]) * x, q2 = v[AA + 1] + (v[BA + 1] - v[AA + 1]) * x, q3 = v[AB + 1] + (v[BB + 1] - v[AB + 1]) * x, r0 = q0 + (q1 - q0) * y;
     return r0 + (q2 + (q3 - q2) * y - r0) * z;
   }
 }

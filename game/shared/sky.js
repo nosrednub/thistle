@@ -4,12 +4,14 @@
 // every top hangs a mesh of rock. A wind above the clouds brings back whoever falls.
 import { Collider, Shape, strike } from "./collide.js";
 import { N, S, HALF, erode } from "./land.js";
-import { MAKE, make, C, tint } from "./kinds.js";
-import { MORE, VARIETY, makeMore, slung } from "./skykit.js";
+import { C, tint } from "./kinds.js";
+import { slung } from "./skykit.js";
 import { Sculpt, MAT, normals } from "./sculpt.js";
+import { kitList, piece, each } from "./pieces.js";
 import { leaning } from "./things.js";
 import { extras } from "./extras.js";
-import { MOODS, FLORA, GRASS, EACH, settle, ropeAt, idx } from "./world.js";
+import { furnish } from "./hideouts.js";
+import { MOODS, FLORA, GRASS, settle, ropeAt, idx } from "./world.js";
 import { stream, Noise, clamp, mix, smooth } from "./num.js";
 const { sqrt, abs, max, min, floor, ceil, PI, hypot } = Math, cos = (a) => Math.fround(Math.cos(a)), sin = (a) => Math.fround(Math.sin(a)), TAU = 6.28318;
 const far = (a, b) => sqrt((a.x - b.x) ** 2 + (a.z - b.z) ** 2), xyz = ({ x, y, z }) => ({ x, y, z });
@@ -152,7 +154,7 @@ function rock(q, col, seed) {
     return sm(sm(side + w, low + w * 0.8, 3 * big + 0.3), lid, 0.12);
   };
   const s = new Sculpt("under" + q.i); s.amp = amp * 1.6; s.v = [{ f: skin, k: 0.01, cut: false, mat: 0, c: null }];
-  if (q.room) { const o = q.room, x = o.x - q.x, y = o.y - q.y, z = o.z - q.z, way = rim(q, o.x * 2 - q.x, o.z * 2 - q.z), mx = way.x + way.nx * 6 - q.x, mz = way.z + way.nz * 6 - q.z; o.mouth = way; const hall = (a, b, c) => { const p = (a - x) / 8, r = (b - y - 1.5) / 6, t = (c - z) / 7.4, l = sqrt(p * p + r * r + t * t); return max((l - 1) * 6, y - b); }, bore = (ax, ay, az, bx, by, bz, w) => { const dx = bx - ax, dy = by - ay, dz = bz - az, l2 = dx * dx + dy * dy + dz * dz; return (a, b, c) => { const t = clamp(((a - ax) * dx + (b - ay) * dy + (c - az) * dz) / l2, 0, 1); return sqrt((a - ax - dx * t) ** 2 + (b - ay - dy * t) ** 2 + (c - az - dz * t) ** 2) - w; }; }; s.cut(hall, 1.2).cut(bore(o.sx - q.x, y + 4, o.sz - q.z, o.sx - q.x, y + 30, o.sz - q.z, 2.5), 1).cut(bore(x, y + 2.7, z, mx, y + 2.7, mz, 2.6), 1); lo = min(lo, o.y - 5); }
+  if (q.room) { const o = q.room, x = o.x - q.x, y = o.y - q.y, z = o.z - q.z, way = o.mouth, mx = way.x + way.nx * 6 - q.x, mz = way.z + way.nz * 6 - q.z; const hall = (a, b, c) => { const p = (a - x) / 8, r = (b - y - 1.5) / 6, t = (c - z) / 7.4, l = sqrt(p * p + r * r + t * t); return max((l - 1) * 6, y - b); }, bore = (ax, ay, az, bx, by, bz, w) => { const dx = bx - ax, dy = by - ay, dz = bz - az, l2 = dx * dx + dy * dy + dz * dz; return (a, b, c) => { const t = clamp(((a - ax) * dx + (b - ay) * dy + (c - az) * dz) / l2, 0, 1); return sqrt((a - ax - dx * t) ** 2 + (b - ay - dy * t) ** 2 + (c - az - dz * t) ** 2) - w; }; }; s.cut(hall, 1.2).cut(bore(o.sx - q.x, y + 4, o.sz - q.z, o.sx - q.x, y + 30, o.sz - q.z, 2.5), 1).cut(bore(x, y + 2.7, z, mx, y + 2.7, mz, 2.6), 1); lo = min(lo, o.y - 5); }
   for (const o of q.nooks || []) s.cut((X, Y, Z) => { const a = X + q.x - o.x, c = Z + q.z - o.z, x = abs(a * o.nz - c * o.nx), y = Y + q.y - o.y, z = a * o.nx + c * o.nz; return min(max(x - 1.75, abs(y - 0.8) - 1.25, -4.5 - z), max(x - 3.5, abs(y - 1.7) - 1.75, -0.9 - z)); }, 0.3);
   const { pos, idx } = s.mesh([ax - q.x - 2.5 * big - 1, lo - q.y - amp * 2 - 1, az - q.z - 2.5 * big - 1, bx - q.x + 2.5 * big + 1, hi - q.y + 0.6, bz - q.z + 2.5 * big + 1], step);
   // Nobody ever sees the skin just under the turf: leave it out
@@ -165,10 +167,10 @@ function rock(q, col, seed) {
     for (const [h, k] of [[1.4 * big + 0.3, 0.42], [4.5 * big + 0.6, 0.4]]) ao -= k * clamp(1 - s.d(x + a * h, y + b * h, z + c * h) / h, 0, 1);
     const band = 0.9 + 0.2 * n.at3(x / 40 + 3, (y + q.y) / (2.2 * big + 0.5), z / 40), k = max(0.18, ao) * (green ? 1 : band), o = green ? turf : base; colr[i * 3] = o[0] * k; colr[i * 3 + 1] = o[1] * k; colr[i * 3 + 2] = o[2] * k; mat[i] = green ? MAT.turf : MAT.rock;
   }
-  q.mesh = { pos: Float32Array.from(P), nor, col: colr, mat, idx: Uint32Array.from(I) }; q.shape = new Shape(q.mesh.pos, q.mesh.idx); q.body = col.add(q.shape, q.x, q.y, q.z);
+  const mesh = { pos: Float32Array.from(P), nor, col: colr, mat, idx: Uint32Array.from(I) }; return { mesh, shape: new Shape(mesh.pos, mesh.idx) };
 }
 
-export function* growSky(seed) {
+export function* growSky(seed, crew = null) {
   seed = String(seed); const plan = yield* chart(seed), { isles, great, links, room, well, secrets, perches } = plan, r = stream(seed, "world"), mood0 = MOODS[[0, 0, 0, 1, 1, 1, 2, 2, 2, 4, 3][r.int(11)]], mood = { ...mood0, ground: mood0.night ? 0x31425e : 0xb9b4ae }, small = isles.filter((q) => q.size === "small");
   const h = new Float32Array(N * N).fill(-1), brink = new Float32Array(N * N).fill(-50), wet = new Float32Array(N * N), path = new Float32Array(N * N), biome = new Uint8Array(N * N), own = new Int16Array(N * N).fill(-1), base = new Float32Array(N * N).fill(1e4), n = new Noise(seed, "plants");
   // ---- Regions: every great and small island is one; stones belong to the nearest
@@ -212,11 +214,11 @@ export function* growSky(seed) {
   // Ledges under the edges, with hollows behind them. Chosen now, so that the rock can make room.
   const hung = [], ledges = stream(seed, "ledges"); for (const q of [...great, ...small]) { q.nooks = []; if (q.room) q.mouth = rim(q, q.room.x * 2 - q.x, q.room.z * 2 - q.z); for (const p of ledges.shuffle(rims(q, q.size === "great" ? 40 : 16))) { if (q.nooks.length >= (q.size === "great" ? 4 : 1)) break; if (edge(q, p.x - p.nx * 7, p.z - p.nz * 7) < 4 || hung.some((o) => far(o, p) < 11.5) || falls.some((o) => far(o, p) < 10) || (q.mouth && far(q.mouth, p) < 9) || links.some((w) => far(w.p, p) < 7.5 || far(w.q, p) < 7.5)) continue; hung.push(p); q.nooks.push({ x: p.x + p.nx * 0.9, y: p.y - 5.45, z: p.z + p.nz * 0.9, yaw: Math.atan2(p.nx, p.nz), nx: p.nx, nz: p.nz }); } }
   // ---- The rock beneath
-  const col = new SkyCollider(h, brink); let done = 0; for (const q of isles) { rock(q, col, seed); if (q.size !== "stone" || done % 6 === 0) yield 0.3 + (done / isles.length) * 0.26; done++; }
+  const col = new SkyCollider(h, brink); for (const q of isles) if (q.room) q.room.mouth = rim(q, q.room.x * 2 - q.x, q.room.z * 2 - q.z);
+  (yield* each(crew, "rock", isles.length, (i) => rock(isles[i], col, seed), 0.3, 0.56)).forEach((m, i) => { const q = isles[i]; Object.assign(q, m); q.body = col.add(q.shape, q.x, q.y, q.z); });
   for (const q of isles) around(q, q.r * 1.75, (k, x, z) => { if (own[k] === q.i && brink[k] > -1) base[k] = under(q, x, z, max(0, brink[k])); });
   // ---- One of each thing
-  const kit = {}, kinds = Object.keys(MAKE).filter((k) => !["isle", "bridge", "wreck", "palm", "jetty"].includes(k)), all = [...kinds, ...Object.keys(MORE)]; done = 0;
-  for (const kind of all) { kit[kind] = []; for (let v = 0; v < (VARIETY[kind] || EACH[kind] || (kind === "tower" ? 3 : 1)); v++) { const q = MORE[kind] ? makeMore(kind, seed, v) : make(kind, seed, v); q.id = kind + v; if (!q.soft) { const y = q.mesh.pos; q.shape = new Shape(y, q.mesh.idx, q.bounce ? (i, ny) => q.bounce(y[i * 3 + 1], ny, y[i * 3], y[i * 3 + 2]) : null); } kit[kind].push(q); } yield 0.56 + (++done / all.length) * 0.34; }
+  const kit = {}, list = kitList(seed); for (const q of yield* each(crew, "kit", list.length, (i) => piece(seed, ...list[i]), 0.56, 0.9)) (kit[q.kind] ||= []).push(q);
   const things = [], spots = [], lights = [], anchors = [], spins = [], places = [], items = [], ropes = [], updrafts = [], surprises = [], goods = stream(seed, "goods"), turn = (q, p) => { const c = Math.cos(q.yaw), s = Math.sin(q.yaw); return { x: q.x + (p.x * c + p.z * s) * q.s, y: q.y + p.y * q.s, z: q.z + (p.z * c - p.x * s) * q.s }; };
   const lay = (k, x, y, z, yaw = 0, s = 1, at = null) => {
     const q = { k, x, y, z, yaw, s, at }; things.push(q); if (k.shape) q.body = col.add(k.shape, x, y, z, yaw, s);
@@ -337,7 +339,7 @@ export function* growSky(seed) {
   // The wind sets nobody down on somebody's barrel, in a tree, on a rope, or beside the fire's stones
   const lined = (x, z, y0, y1) => ropes.some((q) => { for (let i = 0; i <= 40; i++) { const p = ropeAt(q, i / 40); if (p.y > y0 && p.y < y1 && hypot(p.x - x, p.z - z) < 3) return true; } return false; });
   const tidy = havens.filter(({ x, z, to }) => !lined(x, z, 0, to.y + 8) && !lined((x + to.x) / 2, (z + to.z) / 2, to.y, to.y + 8) && !lined(to.x, to.z, to.y, to.y + 7) && ![...things, ...w.items].some((q) => far(q, to) < (q.k ? 3.2 : 1.7)) && !col.touches(to.x, to.y + 0.8, to.z, 0.72) && [2.5, 4.4, 6.2].every((y) => [0.05, 0.35, 0.7, 1].every((t) => !col.touches(to.x + (x - to.x) * t, to.y + y + t, to.z + (z - to.z) * t, 1)))); if (tidy.length > 20) havens.splice(0, havens.length, ...tidy);
-  w.vista = view(w); yield 1; return w;
+  w.vista = view(w); furnish(w, seed, havens.map((q) => q.to)); yield 1; return w;
 }
 const bilinear = (f, x, z) => { x = clamp((x + HALF) / S, 0, N - 1.001); z = clamp((z + HALF) / S, 0, N - 1.001); const i = floor(x), j = floor(z), u = x - i, v = z - j, k = j * N + i; return (f[k] * (1 - u) + f[k + 1] * u) * (1 - v) + (f[k + N] * (1 - u) + f[k + N + 1] * u) * v; };
 function level(wet, x, z) { x = clamp((x + HALF) / S, 0, N - 1.001); z = clamp((z + HALF) / S, 0, N - 1.001); const i = floor(x), j = floor(z), k = j * N + i; let s = 0, m = 0; for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const v = wet[k + a + b * N]; if (v > 0.05) { const w = (1 - abs(x - i - a)) * (1 - abs(z - j - b)) + 1e-4; s += v * w; m += w; } } return m ? s / m : VOID * 9; }

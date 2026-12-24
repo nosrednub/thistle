@@ -1,10 +1,11 @@
 // What fills the caves once they are cut: the lake's boats, villages, gardens, old workings, lamps,
 // hiding places, campfires, and a few surprises that depend on the name of the world.
-import { Shape } from "./collide.js";
+import { kitList } from "./pieces.js";
 import { at, N, S, HALF } from "./land.js";
 import { Glow, HAZE } from "./carve.js";
 import { kitOf, HUES } from "./deepkinds.js";
 import { lodge } from "./things.js";
+import { furnish } from "./hideouts.js";
 import { inside, ROLES } from "./deep.js";
 import { stream, clamp, mix, smooth } from "./num.js";
 const { sqrt, abs, max, min, floor, ceil, hypot, atan2, PI } = Math, cos = (a) => Math.fround(Math.cos(a)), sin = (a) => Math.fround(Math.sin(a)), TAU = Math.fround(PI * 2);
@@ -16,8 +17,9 @@ const LAWN = { vale: 1, heath: 0.8, birch: 0.75, blossom: 0.85, deepwood: 0.42, 
 // Light that fills a whole hall softly, whatever else is lit
 const AIR = { gate: [0.5, 0.36, 0.22], lake: [0.12, 0.3, 0.4], garden: [0.3, 0.4, 0.22], glow: [0.1, 0.38, 0.4], crystal: [0.3, 0.24, 0.52], works: [0.5, 0.3, 0.15], shaft: [0.3, 0.38, 0.46], secret: [0.56, 0.34, 0.16] };
 
-export function* settleIn(w, { seed, r, n, rock, roofOver, roadNear, lakes, spots, outside, top, G }) {
-  const { h, wet, path, biome, grass, col, deep } = w, { halls, ways, mouths, shafts, upper, pools, lay, under, sun } = deep, { kit, get } = kitOf(seed, Shape), height = (x, z) => col.height(x, z);
+export function* settleIn(w, { seed, r, n, rock, roofOver, roadNear, lakes, spots, outside, top, G, crew }) {
+  const { h, wet, path, biome, grass, col, deep } = w, { halls, ways, mouths, shafts, upper, pools, lay, under, sun } = deep, { kit, get, ready } = kitOf(seed), height = (x, z) => col.height(x, z);
+  if (crew) { const list = kitList(seed); for (const q of (yield crew.all("kit", list.length)) || []) if (q) ready.set(q.kind + q.v, q); }
   const things = [], flora = [], bushes = [], lights = [], ropes = [], items = [], places = [], updrafts = [], glows = [], surprises = [], taken = [];
   const turn = (q, p) => { const c = cos(q.yaw), s = sin(q.yaw); return { x: q.x + (p.x * c + p.z * s) * q.s, y: q.y + p.y * q.s, z: q.z + (p.z * c - p.x * s) * q.s }; };
   const put = (kind, v, x, y, z, yaw = 0, s = 1, label = null) => {
@@ -177,6 +179,7 @@ export function* settleIn(w, { seed, r, n, rock, roofOver, roadNear, lakes, spot
   w.headroom = (q) => { const hi = q.k.shape.hi[1] * q.s + 0.3, up = col.ray(q.x, q.y + hi, q.z, 0, 1, 0, 70); return hi + (up ? up.d - 0.1 : 60); };
   const fire = gate.fire || gate; w.view = view(w, r, halls) || { ...w.spawns[0] };
   Object.assign(deep, { surprises, sorts: ways.map((q) => q.sort), stand: (x, z) => { const q = halls.reduce((a, b) => (flat(a, { x, z }) < flat(b, { x, z }) ? a : b)), p = q.fire || q, e = hearths.find((o) => flat(o, p) < 1)?.spots[0]; return e ? { x: e.x, y: e.y, z: e.z } : { x: q.x, y: height(q.x, q.z) + 0.1, z: q.z }; } });
+  furnish(w, seed);
   yield 1; return w;
 }
 // For the first page: stand somebody where a sunbeam and a long view are behind them.

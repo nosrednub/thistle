@@ -3,7 +3,7 @@
 //   samples smooths edges.  shadow  size of the shadow map, redrawn every so many frames.
 //   skins   size of the painted surfaces.  blades  per tuft, near and far.  bits  flowers and pebbles.
 export const TIERS = [
-  { name: "Fast", scale: [0.55, 0.9], samples: 2, shadow: 1024, every: 3, skins: 512, blades: [6, 0], bits: false, detail: 0.6, lens: false, rich: false },
+  { name: "Fast", scale: [0.55, 0.9], samples: 2, shadow: 1024, every: 3, skins: 512, blades: [6, 0], bits: false, detail: 0.45, lens: false, rich: false },
   { name: "Balanced", scale: [0.7, 1.15], samples: 2, shadow: 2048, every: 2, skins: 512, blades: [9, 8], bits: true, detail: 0.85, lens: true, rich: false },
   { name: "Best", scale: [0.8, 1.5], samples: 4, shadow: 3072, every: 2, skins: 1024, blades: [11, 12], bits: true, detail: 1, lens: true, rich: true },
 ];
@@ -20,4 +20,34 @@ export const aged = (ua) => /Version\/1[0-7]\./.test(ua) && /Safari/.test(ua);
 export function guess(gl) {
   const e = gl.getExtension("WEBGL_debug_renderer_info");
   return rank({ name: String(e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)), memory: navigator.deviceMemory ?? 8, cores: navigator.hardwareConcurrency ?? 8, touch: touch(), small: Math.min(screen.width, screen.height) < 600, old: aged(navigator.userAgent) });
+}
+// Keeps the picture smooth. Gives up a little sharpness when frames come too slowly, then a whole level
+// of picture, and tries for more sharpness again later, waiting longer each time that does not work out.
+// Slow frames need not mean a weak device: some screens show 50 a second, and a tablet saving its battery
+// shows 30. So the first time it is slow the picture is held for a moment, which shows how often the
+// screen itself comes round, and that is what to keep up with.
+const FAST = 1 / 60, HOLD = 6;
+export class Pace {
+  constructor({ scale: [lo, hi], dpr = 1, at = hi, drop = false, want = FAST }) { Object.assign(this, { lo: Math.min(lo, dpr), top: Math.min(hi, dpr), drop, want, held: null, age: 0, asked: -1e9, again: 45, low: 0, wait: 6, tried: false, stalls: 0 }); this.scale = Math.max(this.lo, Math.min(this.top, at)); this.rest(); }
+  fit([lo, hi], dpr) { const full = this.scale >= this.top - 0.01; this.lo = Math.min(lo, dpr); this.top = Math.min(hi, dpr); this.scale = full ? this.top : Math.max(this.lo, Math.min(this.top, this.scale)); this.rest(); }
+  rest() { this.n = this.sum = this.took = 0; this.good ??= 0; }
+  // dt: seconds since the last frame. Says what to do: "hold" (draw nothing), "scale" (this.scale has changed), "drop" (a plainer level) or nothing.
+  frame(dt, hidden = false) {
+    if (hidden) return void ((this.held = null), this.rest());
+    this.age += dt;
+    if (this.held) {
+      this.held.push(dt); if (this.held.length <= HOLD) return "hold";
+      const m = this.held.slice(2).sort((a, b) => a - b)[2]; this.held = null; this.want = m < 0.055 ? Math.max(FAST, m) : FAST; this.rest(); return;
+    }
+    if (dt > 0.2 && ++this.stalls < 4) return void this.rest(); if (dt < 0.2) this.stalls = 0; // one hitch is not a slow device
+    this.sum += Math.min(dt, this.want * 4); this.took += dt; if (++this.n < 45 && this.took < 1) return;
+    const mean = this.sum / this.n, took = this.took; this.rest(); this.good += took;
+    const look = () => { if (this.age - this.asked < this.again) return; this.again = this.asked < 0 ? 120 : this.again * 2; this.asked = this.age; this.held = []; return "hold"; };
+    if (mean < this.want * 0.85) this.want = Math.max(FAST, mean); // the screen has become quicker again
+    if (mean <= this.want * 1.17) { this.low = 0; if (this.good > 4) this.tried = false; if (this.scale < this.top - 0.01 && this.good > this.wait) return (this.scale = Math.min(this.top, this.scale * 1.1)), (this.good = 0), (this.tried = true), "scale"; return this.want > FAST * 1.1 ? look() : undefined; }
+    this.good = 0; if (this.tried) (this.wait = Math.min(120, this.wait * 2.5)), (this.tried = false);
+    if (look()) return "hold";
+    if (this.scale > this.lo + 0.01) return (this.scale = Math.max(this.lo, this.scale * Math.max(0.7, Math.min(0.92, Math.sqrt(this.want / mean))))), "scale";
+    if (this.drop && ++this.low > (mean > this.want * 2 ? 1 : 2)) return (this.low = 0), "drop";
+  }
 }

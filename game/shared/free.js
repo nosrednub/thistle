@@ -27,20 +27,20 @@ export function* ways(s, env, T, need = 1.3) {
 export const canLeave = (s, env, T, need) => { const g = ways(s, env, T, need); for (;;) { const q = g.next(); if (q.done) return q.value; } };
 
 // Standing room at one place: firm, dry, and somewhere you can walk away from.
-function good(w, env, x, y, z) {
+function good(w, env, x, y, z, frame) {
   const f = env.col.ray(x, y, z, 0, -1, 0, 4); if (!f || f.back || f.ny < 0.8 || f.y < -20) return null;
-  const at = { x, y: f.y + 0.04, z }; if (w.water(x, z, at.y) > at.y + 0.3 || !fits(env.col, x, at.y, z, 1.25)) return null;
-  const b = createBody(at); b.mode = "ground"; return !buried(env.col, b) && canLeave(b, env, undefined, 3) ? at : null;
+  const at = { x, y: f.y + 0.04, z }; if (w.water(x, z, at.y) > at.y + 0.3 || !fits(env.col, x, at.y, z, 1.25, 0.03, frame)) return null;
+  const b = createBody(at); b.mode = "ground"; if (frame) b.frame = frame; return !buried(env.col, b) && canLeave(b, env, undefined, 3) ? at : null;
 }
 // The nearest open ground outside, or the last place on their way here that was good.
 export function outside(w, env, s, trail = []) {
-  const back = () => { for (let i = trail.length - 1; i >= 0; i--) { const q = good(w, env, trail[i].x, trail[i].y + 0.5, trail[i].z); if (q) return q; } return null; };
+  const back = () => { for (let i = trail.length - 1; i >= 0; i--) { const q = good(w, env, trail[i].x, trail[i].y + 0.5, trail[i].z, s.frame); if (q) return q; } return null; };
   if (w.deep) { const q = back(); if (q) return q; } // below ground there is no outside
   for (let r = 1; r <= 18; r += 1) for (let i = 0, n = 8 + r; i < n; i++) {
     const a = (i / n) * 2 * PI + r, x = s.x + sin(a) * r, z = s.z + cos(a) * r, y = w.height(x, z);
     if (y < -20 || (w.deep && Math.abs(y - s.y) > 6) || (!w.deep && env.col.ray(x, y + 1.6, z, 0, 1, 0, 30, false))) continue;
     if (env.ring && hypot(x - env.ring.x, z - env.ring.z) > env.ring.r - 1) continue;
-    const q = good(w, env, x, y + 1, z); if (q) return q;
+    const q = good(w, env, x, y + 1, z, s.frame); if (q) return q;
   }
   return w.deep ? null : back();
 }

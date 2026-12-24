@@ -158,6 +158,8 @@ export class Collider {
   touches(x, y, z, r) { let hit = false; this.sphere(x, y, z, r, () => (hit = true)); return hit; }
   // Nearest hit along a unit direction. The normal faces the ray origin.
   ray(ox, oy, oz, dx, dy, dz, max, land = true) {
+    // A number that is not one would walk the grid for ever and freeze the page.
+    if (!Number.isFinite(ox + oy + oz + dx + dy + dz + max)) return null;
     let best = max, n = null, tag = 0, back = false;
     if (land) { const d = this.shoot(ox, oy, oz, dx, dy, dz, max); if (d < best) (best = d), (n = this.slope(ox + dx * d, oz + dz * d)); }
     const seen = (q) => {

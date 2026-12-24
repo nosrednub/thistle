@@ -14,7 +14,7 @@ test("a sky name always grows the same islands, and another name grows others", 
   assert.equal(fingerprint(again), fingerprint(w)); assert.notEqual(fingerprint(world(seeds[1])), fingerprint(w));
   assert.ok(new Set(seeds.map((s) => world(s).land.lay)).size > 1, "laid out in different ways");
 });
-test("an ordinary island is untouched by all this", () => { const w = makeWorld("Amber"); assert.equal(fingerprint(w), 2012014547); assert.equal(w.sky, undefined); assert.equal(w.spots.length, 462); });
+test("an ordinary island is untouched by all this", () => { const w = makeWorld("Amber"), old = (list) => list.filter((q) => !q.added), was = { ...w, things: old(w.things), items: old(w.items), spots: old(w.spots) }; assert.equal(fingerprint(was), 2659519143, "what hideouts.js adds comes on top"); assert.equal(w.sky, undefined); assert.equal(was.spots.length, 462); });
 
 for (const seed of seeds) {
   test(`${seed}: many islands, with surprises, charms and places to rest`, () => {

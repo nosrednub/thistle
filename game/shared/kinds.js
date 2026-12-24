@@ -7,9 +7,15 @@ export const tint = (c, k) => c.map((v) => clamp(v * k, 0, 1));
 export const C = { rock: hex(0x87837b), red: hex(0xa8694a), pale: hex(0xb3ac9d), stone: hex(0x968e80), wood: hex(0x80634a), dark: hex(0x4d392b), bark: hex(0x66574a), birch: hex(0xc9c4b7), thatch: hex(0x8f7b57), plaster: hex(0xcdc0a5), turf: hex(0x5c6b33), glow: hex(0xffc46a), rope: hex(0xa58c62), iron: hex(0x45474a), sand: hex(0xc9b68c), straw: hex(0xb39a60), mush: hex(0xd3c6ab) };
 // Turf settles wherever a surface faces the sky.
 export const mossy = (over = 0.72, c = C.turf, under = 99) => (x, y, z, a, b, d, m) => (y < under && b > over && (m.mat === MAT.stone || m.mat === MAT.bark) ? { mat: MAT.turf, c } : null);
-export const out = (s, bounds, S, extra = {}) => { const { dress, join, far = 2.3, keep, beams, inner, ...rest } = extra; const near = s.finish(bounds, S, dress); return { mesh: indoors(merge(near, join), inner), far: far ? merge(s.finish(bounds, S * far, dress), keep, beams) : null, beams: beams ? merge(beams) : null, spots: s.spots, lights: s.lights, ...rest }; };
+export const out = (s, bounds, S, extra = {}) => { const { dress, join, far = 2.3, keep, beams, inner, ...rest } = extra; const near = s.finish(bounds, S, dress); return { skin: near.pos.length / 3, mesh: indoors(merge(near, join), inner), far: far ? merge(s.finish(bounds, S * far, dress), keep, beams) : null, beams: beams ? merge(beams) : null, spots: s.spots, lights: s.lights, ...rest }; };
 // Under a roof nothing goes mossy: mark it, and the material leaves it dry.
 const indoors = (m, inner) => { if (inner) for (let i = 0; i < m.mat.length; i++) if (inner(m.pos[i * 3], m.pos[i * 3 + 1], m.pos[i * 3 + 2])) m.mat[i] += 128; return m; };
+// The same skin with one corner made again on the same grid. s has had more cut from it since; box is where that shows.
+const again = (s, bounds, S, box, { mesh, skin }, { dress, join }) => {
+  const step = S * 6, lo = [0, 1, 2].map((i) => bounds[i] + Math.floor((box[i] - bounds[i]) / step) * step), hi = [0, 1, 2].map((i) => lo[i] + Math.ceil((box[i + 3] - lo[i]) / step) * step), near = s.finish([...lo, ...hi.map((v) => v - 0.1)], S, dress);
+  const part = (m, inner, n = 1 / 0) => { const id = new Map(), q = { pos: [], nor: [], col: [], mat: [], idx: [] }; for (let t = 0; t < m.idx.length; t += 3) { const v = [m.idx[t], m.idx[t + 1], m.idx[t + 2]]; if (v[0] >= n || [0, 1, 2].every((i) => { const c = (m.pos[v[0] * 3 + i] + m.pos[v[1] * 3 + i] + m.pos[v[2] * 3 + i]) / 3; return c > lo[i] + S * 1.5 && c < hi[i] - S * 1.5; }) !== inner) continue; for (const o of v) { if (!id.has(o)) { id.set(o, q.mat.length); q.mat.push(m.mat[o]); for (const k of ["pos", "nor", "col"]) q[k].push(m[k][o * 3], m[k][o * 3 + 1], m[k][o * 3 + 2]); } q.idx.push(id.get(o)); } } return q; };
+  return merge(part(mesh, false, skin), part(near, true), join);
+};
 const wob = (r, a) => r.range(-a, a);
 
 export const MAKE = {
@@ -55,9 +61,9 @@ export const MAKE = {
         j.slab(0, 0.1, 0, hx - 0.3, 0.07, hz - 0.3, MAT.wood, C.wood);
     const loft = tall ? 2.72 : 2.45, back = -0.2; for (let i = 0; i < 9; i++) j.slab(mix(-hx + 0.6, hx - 0.6, i / 8), loft, tall ? -0.5 : back - hz * 0.42, (hx - 0.35) / 9, 0.06, tall ? hz - 0.95 : hz * 0.5, MAT.wood, tint(C.wood, r.range(0.8, 1.1)));
     j.tube([[hx - 1.3, 0.1, hz - 1.3, 0.05], [hx - 1.3, loft + 0.5, tall ? hz - 1.35 : 0.1, 0.05]], MAT.wood, C.dark).tube([[hx - 0.75, 0.1, hz - 1.3, 0.05], [hx - 0.75, loft + 0.5, tall ? hz - 1.35 : 0.1, 0.05]], MAT.wood, C.dark);
-    j.slab(-hx + 1.35, 0.95, -hz + 1.15, 0.85, 0.09, 0.6, MAT.cloth, r.pick([hex(0xa8433b), hex(0x3f6f8f), hex(0xc99b3d)])); for (const [a, b] of [[-0.8, -0.5], [0.8, -0.5], [-0.8, 0.5], [0.8, 0.5]]) j.slab(-hx + 1.35 + a, 0.5, -hz + 1.15 + b, 0.06, 0.42, 0.06, MAT.wood, C.dark);
+    j.slab(-hx + 1.35, 1.13, -hz + 1.15, 0.85, 0.09, 0.6, MAT.cloth, r.pick([hex(0xa8433b), hex(0x3f6f8f), hex(0xc99b3d)])); for (const [a, b] of [[-0.8, -0.5], [0.8, -0.5], [-0.8, 0.5], [0.8, 0.5]]) j.slab(-hx + 1.35 + a, 0.59, -hz + 1.15 + b, 0.06, 0.51, 0.06, MAT.wood, C.dark);
     j.slab(0.9, 0.85, -0.4, 0.75, 0.06, 0.55, MAT.wood, C.wood); j.tube([[0.9, 0.1, -0.4, 0.2], [0.9, 0.5, -0.4, 0.1], [0.9, 0.85, -0.4, 0.22]], MAT.wood, C.dark);
-    const cx = hx - 0.85, cz = -hz + 1.0; for (const [x, y, z, a, b, c] of [[0, 1.05, -0.55, 0.5, 0.95, 0.05], [-0.5, 1.05, 0, 0.05, 0.95, 0.55], [0, 2.02, 0, 0.55, 0.05, 0.6], [0.28, 1.05, 0.55, 0.24, 0.95, 0.05]]) j.slab(cx + x, y, cz + z, a, b, c, MAT.wood, C.dark);
+    const cx = hx - 0.85, cz = -hz + 1.0; for (const [x, y, z, a, b, c] of [[0, 1.05, -0.55, 0.5, 0.95, 0.05], [-0.5, 1.05, 0, 0.05, 0.95, 0.55], [0, 2.02, 0, 0.55, 0.05, 0.6], [0.5, 1.05, 0, 0.04, 0.95, 0.55]]) j.slab(cx + x, y, cz + z, a, b, c, MAT.wood, C.dark);
     j.tube([[0.95, 1.95, hz + 0.1, 0.03], [0.95, 2.05, hz + 0.45, 0.03]], MAT.wood, C.iron, 5).tube([[0.95, 1.95, hz + 0.45, 0.1], [0.95, 1.7, hz + 0.45, 0.13]], MAT.glow, C.glow, 7);
     j.tube([[0, loft + (tall ? 1.6 : 0.9), 0.8, 0.09], [0, loft + (tall ? 1.35 : 0.65), 0.8, 0.12]], MAT.glow, C.glow, 7);
     s.light(0, 2.0, 0.6, "#ffb45c", 8).light(0.95, 1.9, hz + 0.8, "#ffb45c", 7);
@@ -67,7 +73,7 @@ export const MAKE = {
     const w = hx + (wing ? 4 : 1.4), side = Math.sign(wx) || 1;
     // Where things stand: a door, a way up to the loft, and goods by the wall and in the corner
     const doors = [{ x: -0.66, y: 0.12, z: hz - 0.1 }], stock = [{ x: 2.25, z: hz + 1.02, two: 0.5 }, { x: -2.3, z: hz + 1.02 }, { x: -hx + 1.05, z: hz - 1.0, in: true }, { x: -side * (hx + 1.0), z: 1.4, two: 0.35 }], props = [{ x: -0.2, z: -hz - 1.7, yaw: 0 }, { x: -side * (hx + 1.8), z: 1.2, yaw: (side * PI) / 2 }], climb = [{ a: [lx, 1.8, mix(hz - 1.0, lz + 0.32, 1.7 / (loft + 1.65))], b: [lx, loft + 1.75, lz + 0.32], face: PI }];
-    return out(s, [-w, -0.8, -hz - 1.7, w, top + 1.8, hz + 1.7], 0.19, { doors, stock, lean: props, climb, inner: (x, y, z) => y > 0.1 && slope(x, y, z) < 0.05 && ((abs(x) < hx - 0.12 && abs(z) < hz - 0.12) || (wing && ((x - wx * 0.98) / 1.95) ** 2 + ((y - 1) / 1.35) ** 2 + ((z + 0.4) / 1.95) ** 2 < 1)), join: j, beams: b, trim: merge(t), dress: (x, y, z, a, b, c, m) => (m.mat === MAT.thatch && b > 0.5 && s.n.at3(x * 0.6, y * 0.6, z * 0.6) > 0.62 ? { mat: MAT.turf, c: tint(C.turf, 0.9) } : null) });
+    return out(s, [-w, -0.8, -hz - 1.7, w, top + 1.8, hz + 1.7], 0.19, { doors, stock, lean: props, climb, closet: { x: cx - 0.45, y: 0.18, z: cz + 0.58 }, bed: { x: -hx + 1.35, y: 0.17, z: -hz + 1.15, hx: 0.85, hz: 0.6, top: 1.03 }, inner: (x, y, z) => y > 0.1 && slope(x, y, z) < 0.05 && ((abs(x) < hx - 0.12 && abs(z) < hz - 0.12) || (wing && ((x - wx * 0.98) / 1.95) ** 2 + ((y - 1) / 1.35) ** 2 + ((z + 0.4) / 1.95) ** 2 < 1)), join: j, beams: b, trim: merge(t), dress: (x, y, z, a, b, c, m) => (m.mat === MAT.thatch && b > 0.5 && s.n.at3(x * 0.6, y * 0.6, z * 0.6) > 0.62 ? { mat: MAT.turf, c: tint(C.turf, 0.9) } : null) });
   },
   // A home under a hill, with a round door at each end
   burrow(r) {
@@ -131,7 +137,7 @@ export const MAKE = {
     return out(s, [-17, -1.4, -17, 17, H + 3, 17], 0.52, { join: j, far: 2, dress: mossy(0.6, C.turf, 14), puffs, anchor, cards: 2.6 });
   },
   // A hill with rooms inside it and more than one way in
-  cave(r, v = 0) {
+  cave(r, v = 0, room = null) {
     const s = new Sculpt("cav" + r.int(1e6)), j = new Joiner(), c = v === 1 ? C.red : r.pick([C.rock, tint(C.rock, 0.85), C.pale]), R = r.range(11, 13), H = r.range(8.5, 11);
     s.add(crag(r, 0, 0, 0, R * 1.06, H * 1.06, R * 0.92, 18, 0.8), MAT.rock, c); for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU + wob(r, 0.4), d = R * r.range(0.6, 0.85); s.add(crag(r, cos(a) * d, r.range(0, 2), sin(a) * d, r.range(4.4, 7), r.range(4.4, 8), r.range(4.4, 7)), MAT.rock, tint(c, r.range(0.9, 1.1)), 0.7); }
     const rooms = [[0, 1.6, 0, 4.4, 3.2, 3.8], [-6.2, 1.3, 2.4, 2.9, 2.2, 2.7], [5.6, 1.5, -2.8, 3.1, 2.6, 2.8], [1.5, 5.4, -2.2, 2.6, 1.6, 2.3]], cr = r.pick(["#a3d2de", "#bba6cf", "#aad3b0", "#ecc094"]), crc = hex(parseInt(cr.slice(1), 16));
@@ -139,9 +145,17 @@ export const MAKE = {
     const way = (a, b, w) => s.cut(limb(a, b, w), 0.5, MAT.rock, tint(c, 0.8));
     way([0, 1.1, 0], [-6.2, 1.0, 2.4], 1.2); way([0, 1.1, 0], [5.6, 1.1, -2.8], 1.2); way([1, 1.1, 1], [2.5, 1.25, R + 6], 1.5); way([-6.2, 0.55, 2.4], [-R - 6, 0.5, -2], 0.66); way([5.6, 1.1, -2.8], [8, 1.1, -R - 6], 1.15); way([3.8, 2.2, -2.4], [1.8, 5, -2.2], 1.05); way([1.5, 5.3, -2.2], [-2, H + 5, -4.5], 0.95);
     s.fracture(frame(r, 0.3), 2.5, 0.3, 0.7, 0.07);
-    for (let i = 0; i < 15; i++) { const q = rooms[i % 3], a = r.next() * TAU, x = q[0] + cos(a) * q[3] * 0.84, z = q[2] + sin(a) * q[5] * 0.84, big = r.range(0.35, 1.05); for (let k = 0; k < 4; k++) { const L = big * (k ? r.range(0.35, 0.7) : 1), b = r.next() * TAU, w = k ? 0.55 : 0.16; j.crystal(x + cos(b) * (k ? 0.14 * big : 0), -0.12, z + sin(b) * (k ? 0.14 * big : 0), cos(b) * w - cos(a) * 0.18, 1, sin(b) * w - sin(a) * 0.18, L + 0.12, 0.045 + L * 0.1, MAT.crystal, tint(crc, r.range(0.75, 1.15))); } }
+    // The same cave with a squared-off corner at the back, and a small room behind it that a round stone can shut.
+    // It takes the place of the plain one once everything else in the world has been put somewhere.
+    if (room) {
+      const cuts = [[box(-1.7, 1.35, -4.5, 2.75, 1.35, 1.5, 0.3), 0.3], [egg(-0.5, 0.95, -7.7, 1.5, 1.3, 1.4), 0.2], [box(-0.5, 0.75, -6.3, 0.72, 0.8, 1.2, 0.2), 0.1]], rough = s.rough, g = tint(C.stone, 0.8); for (const [f, k] of cuts) s.cut(f, k, MAT.rock, tint(c, 0.8));
+      s.rough = (x, y, z) => rough(x, y, z) * min(1, max(0.25, 0.25 + 1.2 * min(cuts[0][0](x, y, z), cuts[1][0](x, y, z), cuts[2][0](x, y, z)))); // worn smooth
+      j.slab(-1.4, -0.09, -5.3, 2.95, 0.12, 2.1, MAT.stone, tint(g, 0.8)).slab(-0.5, -0.09, -7.7, 1.35, 0.1, 1.2, MAT.stone, tint(g, 0.75)); for (const k of [-1, 1]) for (let i = 0; i < 2; i++) j.slab(-0.5 + k * 1.06, 0.33 + i * 0.7, -5.86, 0.46, 0.345, 0.16, MAT.stone, tint(g, 0.9 + i * 0.12 + k * 0.04)); j.slab(-0.5, 1.57, -5.84, 1.55, 0.18, 0.18, MAT.stone, g);
+    }
+    for (let i = 0; i < 15; i++) { const q = rooms[i % 3], a = r.next() * TAU, x = q[0] + cos(a) * q[3] * 0.84, z = q[2] + sin(a) * q[5] * 0.84, big = r.range(0.35, 1.05), to = room && z < -2 && x > -4.7 && x < 1.5 ? new Joiner() : j; for (let k = 0; k < 4; k++) { const L = big * (k ? r.range(0.35, 0.7) : 1), b = r.next() * TAU, w = k ? 0.55 : 0.16; to.crystal(x + cos(b) * (k ? 0.14 * big : 0), -0.12, z + sin(b) * (k ? 0.14 * big : 0), cos(b) * w - cos(a) * 0.18, 1, sin(b) * w - sin(a) * 0.18, L + 0.12, 0.045 + L * 0.1, MAT.crystal, tint(crc, r.range(0.75, 1.15))); } }
     s.light(0, 2.2, 0, cr, 12).light(5.6, 1.8, -2.8, cr, 9).light(-6.2, 1.8, 2.4, cr, 8).spot("side chamber", -7.4, 0.05, 3.2).spot("crystal room", 6.6, 0.05, -1.4).spot("gallery above the cave", 2.6, 4.15, -2.6).spot("crawl hole", -R + 0.6, 0.02, -0.4);
-    return out(s, [-R - 5, -1.6, -R - 5, R + 5, H + 4, R + 5], 0.42, { join: j, dress: mossy(0.66, v === 1 ? tint(C.red, 1.1) : C.turf) });
+    const all = [-R - 5, -1.6, -R - 5, R + 5, H + 4, R + 5], look = { join: j, dress: mossy(0.66, v === 1 ? tint(C.red, 1.1) : C.turf) };
+    return room ? { stone: { shut: -0.5, open: -2.5, y: 0.03, z: -5.14 }, mesh: again(s, all, 0.42, [-5.2, -0.9, -10, 3, 3.6, -2.2], room, look) } : out(s, all, 0.42, look);
   },
   arch(r, v = 0) {
     const s = new Sculpt("arc" + r.int(1e6)), c = v ? C.red : r.pick([C.rock, C.pale]), W = r.range(8, 11), H = r.range(9, 13), pts = []; for (let i = 0; i <= 7; i++) { const a = PI * (i / 7); pts.push([cos(a) * W, sin(a) * H - 0.8, sin(i * 1.7) * 1.1]); }

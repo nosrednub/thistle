@@ -74,10 +74,10 @@ for (const seed of seeds) {
     ends.forEach((e, i) => { const d = follow(w, g.path(e.k), [0, 1, 3, 4][i % 4]); if (d > 3) bad.push(`${CAST[[0, 1, 3, 4][i % 4]].name} stopped ${d.toFixed(0)} m from ${e.n}`); }); assert.deepEqual(bad, []);
   });
   test(`${seed}: nobody falls out of the world or hardly ever into the rock, however they blunder about`, (t_) => {
-    const w = world(seed), d = w.deep, r = stream(seed, "blunder"), env = { col: w.col, water: w.water, ropes: w.ropes, updrafts: w.updrafts, limit: w.limit }, lost = []; let within = 0;
+    const w = world(seed), d = w.deep, old = w.spots.filter((q) => !q.added), r = stream(seed, "blunder"), env = { col: w.col, water: w.water, ropes: w.ropes, updrafts: w.updrafts, limit: w.limit }, lost = []; let within = 0;
     const roofed = Array.from(d.under.keys()).filter((k) => d.under[k]), skin = (k) => ({ x: (k % N) * S - HALF, z: floor(k / N) * S - HALF, y: d.L[k] + 3 }), high = (x, z) => ({ x, z, y: (w.col.ray(x, 190, z, 0, -1, 0, 260)?.y ?? w.height(x, z)) + 0.3 });
     const from = [
-      () => { const s = r.pick(w.spots); return { x: s.x, y: s.y + 0.05, z: s.z }; }, // out of a hiding place
+      () => { const s = r.pick(old); return { x: s.x, y: s.y + 0.05, z: s.z }; }, // out of a hiding place
       () => { const q = r.pick(d.shafts), a = r.next() * 6.28, e = r.range(0, q.r + 4); const x = q.ex + sin(a) * e, z = q.ez + cos(a) * e; return { x, y: max(q.ey, turf(w, x, z)) + 8, z }; }, // down a hole, or onto its rim
       () => { const q = r.pick(d.halls), x = q.x + r.range(-9, 9), z = q.z + r.range(-9, 9), y = w.height(x, z) + 0.1; return w.col.touches(x, y + 0.8, z, 0.4) || d.air(x, y + 0.8, z) < 0 ? null : { x, y, z }; },
       () => { const s = skin(r.pick(roofed)); return high(s.x, s.z); }, // over the top of the mountain

@@ -14,25 +14,27 @@ export const TUNE = {
   climbDrain: 0.062, hangDrain: 0.004, glideDrain: 0.028, leapCost: 0.09, regen: 0.5,
 };
 const R = 0.33, STAND = 1.25, LOW = 0.72, WALK = 0.64;
+// h on a body says standing or low. How much room that takes depends on who it is: see frame() in cast.js.
+const MID = { r: R, tall: STAND, low: LOW };
 const REACH = 2.05; // highest ledge the paws can catch, from the feet
 
 export function createBody(spawn) {
   return {
     x: spawn.x, y: spawn.y, z: spawn.z, vx: 0, vy: 0, vz: 0, yaw: spawn.yaw || 0,
-    mode: "air", h: STAND, stamina: 1, tired: false, coyote: 0, buffer: 0, release: 0,
+    mode: "air", h: STAND, frame: MID, stamina: 1, tired: false, coyote: 0, buffer: 0, release: 0,
     nx: 0, ny: 0, nz: 1, gx: 0, gy: 1, gz: 0, leap: 0, lx: 0, ly: 0, lz: 0, stun: 0, shut: 0, sticky: false,
     travel: 0, leaf: true, runT: 0, push: 0, airT: 0, ropeWait: 0, loose: 0, duck: false, rope: null, w: null, lost: 0, mantle: null, cut: false, events: [],
   };
 }
 
-const centers = (h) => (h > 1 ? [R, h / 2, h - R] : [R, Math.max(R, h - R)]);
+const centers = (h, { r, tall, low } = MID) => (h > 1 ? [r, tall / 2, Math.max(r, tall - r)] : [r, Math.max(r, low - r)]);
 
-export function fits(col, x, y, z, h, slack = 0.03) {
-  return !centers(h).some((c) => col.touches(x, y + c + 0.02, z, R - slack));
+export function fits(col, x, y, z, h, slack = 0.03, frame = MID) {
+  return !centers(h, frame).some((c) => col.touches(x, y + c + 0.02, z, frame.r - slack));
 }
 
 // Room to stand up from a crouch: only what is above counts. On a steep bank the ground beside your feet is no roof.
-export function headroom(col, x, y, z) { const low = Math.max(...centers(LOW)); return !centers(STAND).some((c) => c > low + 0.01 && col.touches(x, y + c + 0.02, z, R - 0.06)); }
+export function headroom(col, x, y, z, frame = MID) { const low = Math.max(...centers(LOW, frame)); return !centers(STAND, frame).some((c) => c > low + 0.01 && col.touches(x, y + c + 0.02, z, frame.r - 0.06)); }
 
 function clip(s, nx, ny, nz) {
   const d = s.vx * nx + s.vy * ny + s.vz * nz;
@@ -45,8 +47,8 @@ function resolve(s, col) {
   s.skid = false;
   for (let pass = 0; pass < 5; pass++) {
     let deep = 0.0005, b = null;
-    for (const c of centers(s.h))
-      col.sphere(s.x, s.y + c, s.z, R, (nx, ny, nz, depth, tag, py) => {
+    for (const c of centers(s.h, s.frame))
+      col.sphere(s.x, s.y + c, s.z, s.frame.r, (nx, ny, nz, depth, tag, py) => {
         if (depth > deep) (deep = depth), (b = { nx, ny, nz, depth, tag, py });
         if (ny > WALK && (!floor || ny > floor.ny)) floor = { nx, ny, nz, tag };
         else if (ny > 0.3) s.skid = true;
@@ -80,8 +82,8 @@ function tryMantle(s, col, dx, dz, fromClimb, low) {
     const rise = top.y - s.y;
     // Is there really a face to climb over, room above it and room on top?
     const face = col.ray(s.x, s.y + rise - 0.14, s.z, dx, 0, dz, R + f + 0.3);
-    if (!face || face.ny > 0.55) continue;
-    if (!fits(col, x, top.y + 0.03, z, LOW)) continue;
+    if (!face || face.ny > 0.55 || face.tag === TAG.SLICK) continue; // a round stone is pushed, not climbed
+    if (!fits(col, x, top.y + 0.03, z, LOW, 0.03, s.frame)) continue;
     if (col.ray(s.x, s.y + 0.6, s.z, 0, 1, 0, Math.max(0.1, rise - 0.2))) continue;
     if (!open(col, s.x, top.y + 0.38, s.z, x, z)) continue; // the inside of a roof is no floor
     const speed = pace, vault = !fromClimb && rise < 1.15 && speed > 3.4;
@@ -160,7 +162,7 @@ function overLip(s, col, ex, ez) {
     if (!top || top.ny < 0.15 || top.tag !== TAG.NORMAL || top.back) continue;
     // Up, across and in, at the height the chest will really be: the inside of a thick roof looks like a floor.
     const over = top.y + 0.8; if (!col.clear(x, y, z, x, over, z) || !open(col, x, over, z, ix, iz) || !col.clear(ix, over, iz, ix, top.y + 0.1, iz)) continue;
-    const stand = top.ny > WALK && fits(col, ix, top.y + 0.03, iz, LOW), k = stand ? 0 : HOLD;
+    const stand = top.ny > WALK && fits(col, ix, top.y + 0.03, iz, LOW, 0.03, s.frame), k = stand ? 0 : HOLD;
     const x1 = top.x + top.nx * k, y1 = stand ? top.y + 0.01 : top.y + top.ny * k - HALFWAY, z1 = top.z + top.nz * k;
     if (!stand && (top.ny > 0.68 || col.touches(x1, y1 + HALFWAY, z1, 0.26))) continue;
     s.mantle = { x0: s.x, y0: s.y, z0: s.z, x1, y1, z1, t: 0, dx: -ex, dz: -ez, time: 0.85, exit: 1.6, vault: false, out: { x: cx + ex * o * 1.25, z: cz + ez * o * 1.25 }, hold: stand ? null : [top.nx, top.ny, top.nz] };
@@ -272,7 +274,7 @@ function climb(s, u, dt, col, T) {
   // The slope has eased enough to stand on
   if (n[1] > 0.67) {
     const g = col.ray(cx, cy + 0.2, cz, 0, -1, 0, 1.5);
-    if (g && g.ny > WALK && fits(col, cx, g.y + 0.05, cz, LOW)) { s.y = g.y + 0.02; s.mode = "ground"; s.h = LOW; s.vx = w[0]; s.vz = w[2]; s.gx = g.nx; s.gy = g.ny; s.gz = g.nz; s.w = null; s.coyote = T.coyote; s.release = 0.3; }
+    if (g && g.ny > WALK && fits(col, cx, g.y + 0.05, cz, LOW, 0.03, s.frame)) { s.y = g.y + 0.02; s.mode = "ground"; s.h = LOW; s.vx = w[0]; s.vz = w[2]; s.gx = g.nx; s.gy = g.ny; s.gz = g.nz; s.w = null; s.coyote = T.coyote; s.release = 0.3; }
   }
 }
 
@@ -329,7 +331,7 @@ function onRope(s, u, dt, T, col) {
   s.stamina = Math.min(1, s.stamina + (rise > 0 && dir && !q.fast ? -0.022 : 0.05) * dt);
   // Feet find the ground where the rope runs low.
   const g = col.ray(s.x, s.y + 1.1, s.z, 0, -1, 0, 1.1);
-  if (g && g.ny > WALK && dir && !q.steep && g.y > s.y + 0.4 && (dir > 0 ? q.u > 0.15 : q.u < 0.85) && fits(col, s.x, g.y + 0.03, s.z, LOW)) { s.y = g.y + 0.02; s.rope = null; s.ropeWait = 0.9; s.mode = "ground"; return; }
+  if (g && g.ny > WALK && dir && !q.steep && g.y > s.y + 0.4 && (dir > 0 ? q.u > 0.15 : q.u < 0.85) && fits(col, s.x, g.y + 0.03, s.z, LOW, 0.03, s.frame)) { s.y = g.y + 0.02; s.rope = null; s.ropeWait = 0.9; s.mode = "ground"; return; }
   if (end || off || s.stamina <= 0) {
     s.rope = null; s.ropeWait = end ? 0.8 : 0.45; s.buffer = 0;
     if (end) {
@@ -339,7 +341,7 @@ function onRope(s, u, dt, T, col) {
         const a = i * 0.5236, x = s.x + Math.sin(a) * d, z = s.z + Math.cos(a) * d, f = col.ray(x, P0.y + 0.5, z, 0, -1, 0, 3.4);
         if (!f || f.ny < 0.75) continue;
         const v = d * 0.5 + Math.abs(f.y - s.y) * 0.8 - (Math.sin(a) * tx + Math.cos(a) * tz) * dir * 0.25 - (q.steep ? (f.y - s.y) * dir * 0.7 : 0) + (open(col, s.x, P0.y + 0.5, s.z, x, z) ? 0 : 4);
-        if (v < score && fits(col, x, f.y + 0.04, z, STAND, 0.05)) (score = v), (best = f);
+        if (v < score && fits(col, x, f.y + 0.04, z, STAND, 0.05, s.frame)) (score = v), (best = f);
       }
       if (best) { const x = best.x - s.x, z = best.z - s.z, m = Math.hypot(x, z) || 1; s.mantle = { x0: s.x, y0: s.y, z0: s.z, x1: best.x, y1: best.y + 0.01, z1: best.z, t: 0, dx: x / m, dz: z / m, time: 0.42, exit: 1.5, vault: true }; s.mode = "mantle"; s.vx = s.vy = s.vz = 0; s.events.push("mantle"); return; }
       // Nothing flat up there: carry on up the wall or the roof with bare paws.
@@ -403,7 +405,7 @@ function row(s, u, dt, env, T) {
 function tight(s, col, wx, wz) {
   return [0.36, 0.8].every((d) => {
     const x = s.x + wx * d, z = s.z + wz * d;
-    return !fits(col, x, s.y + 0.1, z, STAND) && fits(col, x, s.y + 0.08, z, LOW, 0.05);
+    return !fits(col, x, s.y + 0.1, z, STAND, 0.03, s.frame) && fits(col, x, s.y + 0.08, z, LOW, 0.05, s.frame);
   });
 }
 
@@ -414,6 +416,7 @@ function tight(s, col, wx, wz) {
 // hold. drop lets go of a rope, a wall or the leaf.
 const chest = (s) => s.y + (s.mode === "climb" ? HALFWAY : 0.36), GUIDED = new Set(["mantle", "zip", "row"]);
 export function step(s, u, dt, env, T = TUNE) {
+  if (T.frame) s.frame = T.frame;
   const { x, y, z, mode } = s, c = chest(s); move(s, u, dt, env, T);
   if (GUIDED.has(mode) || GUIDED.has(s.mode)) return;
   // Nobody passes through a surface from its outside. Coming out of one is always allowed.
@@ -465,10 +468,12 @@ function move(s, u, dt, env, T) {
     (s.vx *= k), (s.vz *= k);
     s.events.push("slide");
   }
-  if (s.mode === "slide" && ((!crouch && fits(col, s.x, s.y, s.z, STAND)) || speed < 2.6)) s.mode = "ground";
+  if (s.mode === "slide" && ((!crouch && fits(col, s.x, s.y, s.z, STAND, 0.03, s.frame)) || speed < 2.6)) s.mode = "ground";
   const low = (crouch && s.mode !== "swim") || s.mode === "slide";
   if (low) s.h = LOW;
-  else if (s.h < STAND && headroom(col, s.x, s.y, s.z)) s.h = STAND;
+  // Somebody big has come in where only somebody small can stand.
+  else if (s.h === STAND && s.frame.tall > STAND && grounded && !headroom(col, s.x, s.y, s.z, s.frame)) s.h = LOW;
+  else if (s.h < STAND && headroom(col, s.x, s.y, s.z, s.frame)) s.h = STAND;
 
   // Jump, or catch what is in front of us instead
   const wantsWall = wish > 0.3 && !low;
@@ -495,7 +500,7 @@ function move(s, u, dt, env, T) {
     if ((s.buffer > 0 || s.push > 0.12) && (tryMantle(s, col, wx, wz) || (face && attach(s, col, wx, wz)))) return void (s.push = 0);
   }
   if (s.buffer > 0 && s.coyote > 0 && s.stun <= 0) {
-    if (s.h === STAND || s.mode === "slide" || headroom(col, s.x, s.y, s.z)) {
+    if (s.h === STAND || s.mode === "slide" || headroom(col, s.x, s.y, s.z, s.frame)) {
       s.vy = s.mode === "swim" ? T.jump * 0.8 : T.jump;
       s.mode = "air";
       s.buffer = s.coyote = 0;
@@ -567,7 +572,7 @@ function move(s, u, dt, env, T) {
     if (grounded && s.mode !== "air" && want > 1e-4 && (s.x - x0) * vx + (s.z - z0) * vz < want * want * 0.55 / h) {
       const l = Math.hypot(vx, vz), nx = x0 + (vx / l) * Math.max(want, 0.1), nz = z0 + (vz / l) * Math.max(want, 0.1);
       const tread = col.ray(nx + (vx / l) * R * 0.7, y0 + 0.62, nz + (vz / l) * R * 0.7, 0, -1, 0, 0.6);
-      if (tread && tread.ny > 0.7 && tread.tag !== TAG.BOUNCE && tread.y - y0 > 0.03 && fits(col, nx, tread.y + 0.02, nz, s.h, 0.06)) {
+      if (tread && tread.ny > 0.7 && tread.tag !== TAG.BOUNCE && tread.y - y0 > 0.03 && fits(col, nx, tread.y + 0.02, nz, s.h, 0.06, s.frame)) {
         s.x = nx; s.y = tread.y + 0.01; s.z = nz; s.vx = vx; s.vz = vz;
         floor = tread;
       }
@@ -589,7 +594,7 @@ function move(s, u, dt, env, T) {
     const g = col.ray(s.x, s.y + 0.4, s.z, 0, -1, 0, 0.72);
     if (g && g.ny > WALK) (s.y = g.y), (floor = g);
     // Balanced on something too steep to stand on: give the feet a few steps to find their place.
-    else if ((s.loose = s.loose + 1) < 6 && centers(s.h).some((c) => col.touches(s.x, s.y + c - 0.06, s.z, R))) floor = { nx: s.gx, ny: s.gy, nz: s.gz, tag: TAG.NORMAL };
+    else if ((s.loose = s.loose + 1) < 6 && centers(s.h, s.frame).some((c) => col.touches(s.x, s.y + c - 0.06, s.z, s.frame.r))) floor = { nx: s.gx, ny: s.gy, nz: s.gz, tag: TAG.NORMAL };
   } else if (floor) s.loose = Math.max(0, s.loose - 1);
   if (floor && floor.tag === TAG.BOUNCE && falling <= 0.5) {
     s.vy = u.crouch ? T.bounce * 0.5 : T.bounce;

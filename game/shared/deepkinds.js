@@ -3,6 +3,7 @@
 import { Sculpt, Joiner, MAT, merge, ball, egg, limb, crag, frame } from "./sculpt.js";
 import { MAKE, make } from "./kinds.js";
 import { stream, clamp, mix } from "./num.js";
+import { piece } from "./pieces.js";
 const hex = (h) => [(h >> 16) & 255, (h >> 8) & 255, h & 255].map((v) => (v / 255) ** 2.2), { cos, sin, PI, sqrt, abs, max, min } = Math, TAU = PI * 2, DRY = 128;
 const tint = (c, k) => c.map((v) => clamp(v * k, 0, 1)), wob = (r, a) => r.range(-a, a);
 const C = { wood: hex(0x80634a), dark: hex(0x4d392b), iron: hex(0x45474a), rust: hex(0x6a4a38), rock: hex(0x8f867a), bone: hex(0xc9bda2), rope: hex(0xa58c62), glow: hex(0xffc46a), paper: hex(0xd8c9a4) };
@@ -10,7 +11,7 @@ export const HUES = [["#8fd4ff", 0x86c8ea], ["#c9a6ff", 0xb79be0], ["#9fe8c0", 0
 const out = (s, box, S, { join, far = 2.2, dry = true, ...rest } = {}) => { const near = merge(s.finish(box, S), join), low = far ? merge(s.finish(box, S * far), join) : near; if (dry) for (const m of [near, low]) for (let i = 0; i < m.mat.length; i++) if (m.mat[i] < DRY) m.mat[i] += DRY; return { mesh: near, far: low, spots: s.spots, lights: s.lights, ...rest }; };
 const joined = (j, spots = [], lights = [], rest = {}) => { const m = merge(j); return { mesh: m, far: m, spots, lights, ...rest }; };
 
-const OWN = {
+export const OWN = {
   // Spears of dripstone standing close together, with room for one behind them
   mite(r, v) {
     const s = new Sculpt("mit" + r.int(1e6)), n = 5 + (v % 3), H = [1.9, 3.1, 4.4][v % 3], c = tint(C.rock, r.range(0.8, 1.05));
@@ -68,7 +69,7 @@ const OWN = {
   },
 };
 // Only what this world uses is made, the first time it is asked for.
-export function kitOf(seed, Shape) {
-  const kit = {}, get = (kind, v = 0) => { const l = (kit[kind] ||= []), had = l.find((q) => q.v === v); if (had) return had; const q = OWN[kind] ? { kind, v, ...OWN[kind](stream(seed, kind, v), v) } : make(kind, seed, v); q.id = kind + v; if (!q.soft) { const y = q.mesh.pos; q.shape = new Shape(y, q.mesh.idx, q.bounce ? (i, ny) => q.bounce(y[i * 3 + 1], ny) : null); } l.push(q); return q; };
-  return { kit, get, known: (k) => k in OWN || k in MAKE };
+export function kitOf(seed) {
+  const kit = {}, ready = new Map(), get = (kind, v = 0) => { const l = (kit[kind] ||= []), had = l.find((q) => q.v === v); if (had) return had; const q = ready.get(kind + v) || piece(seed, kind, v); l.push(q); return q; };
+  return { kit, get, ready, known: (k) => k in OWN || k in MAKE };
 }

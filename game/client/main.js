@@ -1,13 +1,19 @@
+import { sorry } from "./early.js"; // first: see there
 import * as THREE from "three";
 import { createBody, step, headroom, DT } from "../shared/controller.js";
 import { Watch, outside } from "../shared/free.js";
 import { growWorld, newSeed, fingerprint, VERSION } from "../shared/world.js";
 import { realmOf } from "../shared/realm.js";
 import { aged } from "./device.js";
+import { gather } from "./crew.js";
 import { tune, who, STATS } from "../shared/cast.js";
 import { DEN, ARM_RANGE, CHARMS, MODES, CLUES } from "../shared/room.js";
-import { within, lodge, shelter, rungs, leaning, lifted, grips, pushing, shutting, facing as facingDoor, SWING } from "../shared/things.js";
+import { within, lodge, shelter, rungs, leaning, lifted, grips, pushing, shutting, hung, wardrobe as closet, before, doorway, facing as facingDoor, SWING, HEAVE, ROUND, rolled, span, heaving, handy, bumps, inHollow, beside } from "../shared/things.js";
+import { beneath, vacant } from "../shared/hideouts.js";
+import { peer, Cloths } from "./hideouts.js";
+import { Statues } from "./statues.js";
 import { Rabbit, SPECIES, coat } from "./rabbit.js";
+import { oars } from "./gait/move.js";
 import { Stage, propObject, oar, CHARM } from "./view.js";
 import { Input, step as walk, press } from "./input.js";
 import { controls } from "./controls.js";
@@ -15,6 +21,7 @@ import { Chart, Replay, whole } from "./map.js";
 import { first, forget, key, page } from "./explain.js";
 import { Friends, FRIENDS } from "./friends.js";
 import { HELP } from "../shared/friends.js";
+import { Honey, pot } from "./honey.js";
 import { Lessons } from "./lessons.js";
 import * as net from "./net.js";
 import * as sound from "./sound.js";
@@ -24,7 +31,7 @@ const $ = (id) => document.getElementById(id), clamp = (v, a, b) => Math.min(b, 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), el = (tag, more = {}, ...kids) => { const e = Object.assign(document.createElement(tag), more); e.append(...kids); return e; };
 const stage = new Stage($("c")), input = new Input($("c")), params = new URLSearchParams(location.search);
 document.body.dataset.input = input.kind;
-const friends = new Friends(stage.scene); let helping = null, guideId = null;
+const honey = new Honey(stage.scene), friends = new Friends(stage.scene), cloths = new Cloths(stage.scene, propObject), statues = new Statues(stage.scene, propObject); let helping = null, guideId = null, pulling = null, aim = null, rolling = null, pushed = null, rollT = 0;
 
 let link = null, world = null, room = null, myId = null, menuOpen = false, mapOpen = false, chart = null, lessons = null;
 // What I am doing with my paws, and what the referee says I have.
@@ -35,7 +42,7 @@ let body = createBody({ x: 0, y: 0, z: 0 }), prev = { x: 0, y: 0, z: 0, yaw: 0 }
 let camYaw = 0, camPitch = 0.22, camDist = 4.3, pivot = new THREE.Vector3(), lastLook = 0, dip = 0, clockEnd = null, lastTick = 0;
 let photoIn = 0, trip = new THREE.Vector3(), quiet = 0, rise = 0, blocked = false, mine = null, lungeT = 0, here = "", hereT = 0;
 const others = new Map(), snaps = [], marks = [];
-const me = () => room?.players.find((p) => p.id === myId), role = () => me()?.role, playing = () => ["hide", "seek", "tag", "stars"].includes(room?.phase), idle = () => ["lobby", "results"].includes(room?.phase), people = () => room.players.filter((p) => !p.bot).length;
+const me = () => room?.players.find((p) => p.id === myId), role = () => me()?.role, playing = () => ["hide", "seek", "tag", "stars", "honey"].includes(room?.phase), idle = () => ["lobby", "results"].includes(room?.phase), people = () => room.players.filter((p) => !p.bot).length;
 // The campfires found on this island, the stars in the sky, what I am doing for fun, and how rested I am.
 let fires = new Set([0]), sky = [], emote = 0, emoteT = 0, warmT = 0, rested = 0, count = 0, home = null;
 
@@ -47,7 +54,15 @@ function grow(seed) {
   // Once drawn, an island has given up its shapes to the graphics card. To see it again, grow it again.
   if (grown.get(seed)?.w?.spent && world?.seed !== seed) grown.delete(seed);
   if (!grown.has(seed)) {
-    const p = (async () => { const g = growWorld(seed); let t = performance.now(); for (;;) { const q = g.next(); if (q.done) return q.value; $("loading").querySelector("i").style.width = q.value * 100 + "%"; if (performance.now() - t > 12) await breathe(), (t = performance.now()); } })(); grown.set(seed, p); p.then((w) => (p.w = w));
+    const bar = (k) => ($("loading").querySelector("i").style.width = k * 100 + "%");
+    const p = (async () => {
+      const crew = gather(seed), g = growWorld(seed, crew); let t = performance.now(), k = 0, back;
+      try { for (;;) {
+        const q = g.next(back); back = undefined; if (q.done) return q.value;
+        if (q.value?.then) { crew.tell = (f) => bar(k + (0.95 - k) * f * 0.6); back = await q.value; t = performance.now(); } else bar((k = q.value));
+        if (performance.now() - t > ($("loading").hidden ? 5 : 12)) await breathe(), (t = performance.now()); // less at a time while somebody is still playing
+      } } catch (e) { grown.delete(seed); throw e; } finally { crew?.end(); }
+    })(); grown.set(seed, p); p.then((w) => (p.w = w));
     for (const k of grown.keys()) if (grown.size > 2 && k !== seed && k !== world?.seed) grown.delete(k);
   }
   return grown.get(seed);
@@ -62,7 +77,7 @@ async function loadWorld(seed, again = false) {
   for (const q of items.values()) q.mesh.removeFromParent();
   items = new Map(); flights = []; shakes = []; rumours = []; birds = []; pin = null; taken = ""; fires = new Set([0]); night(); emote = 0;
   world = w; chart = null; title.at = null; for (const k of grown.keys()) if (k !== seed) grown.delete(k); // let the last island go
-  stage.load(w);
+  stage.load(w); cloths.clear(); statues.clear();
   chart = new Chart(w);
   layout([]);
   photoIn = 3;
@@ -74,22 +89,42 @@ function arrange(list) {
   for (const m of list) {
     let q = items.get(m.id);
     if (!q) items.set(m.id, (q = { id: m.id, mesh: propObject(world.kit[m.kind][0]), at: new THREE.Vector3(m.x || 0, m.y || 0, m.z || 0) })), stage.scene.add(q.mesh), (q.mesh.visible = false); // until drawItems puts it in its place
-    const back = q.gone && !m.gone, was = q.open;
+    const back = q.gone && !m.gone, was = q.open, t = q.t;
     Object.assign(q, { gone: false, by: null }, m);
+    if (q.kind === "roller") (q.to = q.t), (q.t = t ?? q.t); // it rolls there, in rocks()
     if (back && q.kind !== "boat") q.at.set(q.x, q.y + (q.kind === "ladder" ? 0 : 0.7), q.z); // set down from about where it was held
-    if (q.kind === "door" && was !== undefined && was !== q.open) sound.play(q.open ? "creak" : "shut", { x: q.x, y: q.y + 1, z: q.z }, 1, 42);
+    if (hung(q.kind) && was !== undefined && was !== q.open) sound.play(q.kind === "slat" ? (q.open ? "unlatch" : "latch") : q.open ? "creak" : "shut", { x: q.x, y: q.y + 1, z: q.z }, 1, q.kind === "slat" ? 14 : 42);
     // Somebody took the ladder away from under you.
     if (q.gone && body?.rope?.item === q.id) (body.rope = null), (body.mode = "air");
     lodge(world, col, q);
   }
   steps = [...items.values()].map(rungs).filter(Boolean);
 }
+// Lean on a round stone and it rolls under your hands at once. Everybody else's roll to wherever the
+// referee says they are. rolling: one press sees it all the way across.
+function rocks(dt, wx, wz, p) {
+  const w = hypot(wx, wz), able = p && p.role !== "found" && room.phase !== "load" && !waitingFor(p) && !locked() && body.mode === "ground";
+  if (rolling && (!able || w > 0.3 || !handy(rolling.q, body) || now > rolling.till)) rolling = null;
+  const had = pushed, push = rolling || (able && w > 0.3 && heaving(body, wx / w, wz / w, items.values()));
+  if (push && now > rollT) (rollT = now + 0.12), link.send({ type: "roll", id: push.q.id, dir: push.dir });
+  pushed = push ? push.q : null; if (had && had !== pushed) link.send({ type: "roll", id: had.id, dir: 0 });
+  for (const q of items.values()) if (q.kind === "roller") {
+    const was = q.t, by = (HEAVE * dt) / span(q); let slip = 0;
+    if (push?.q === q) { q.mine = now; q.t = clamp(q.t + push.dir * by, 0, 1); slip = (q.to - q.t) * span(q); if (Math.abs(slip) > 0.6) q.t += clamp(q.to - q.t, -by * 1.6, by * 1.6); } // somebody holds it from the other side
+    else if (!(now - q.mine < 0.35) && q.t !== q.to) q.t += clamp(q.to - q.t, -by * (Math.abs(q.to - q.t) > 0.5 ? 3 : 1.35), by * (Math.abs(q.to - q.t) > 0.5 ? 3 : 1.35));
+    if (q.t !== was) { const x = q.x, z = q.z; lodge(world, col, q); if (push?.q === q && push.dir > 0 && [...others.values()].some((o) => bumps(q, o.rabbit.root.position))) (q.t = was), lodge(world, col, q); else if ((q.heard || 0) < now && hypot(q.x - body.x, q.z - body.z) < 16) (q.heard = now + 0.34), sound.play("grind", q, 1, 16), hypot(q.x - body.x, q.z - body.z) < 9 && stage.puff({ x: (x + q.x) / 2, y: q.y, z: (z + q.z) / 2 }, 2, { size: 0.2 }); }
+  }
+  if (rolling && rolling.q.t === (rolling.dir > 0 ? 1 : 0)) { if (rolling.dir > 0 && mayHide(p) && inHollow(rolling.q, body)) low = true; rolling = null; }
+}
+// Behind a shut stone there is a way out that nobody has to be shown to.
+const behind = () => [...items.values()].some((q) => q.kind === "roller" && Math.abs(q.x - body.x) < 6 && q.t > 0.2 && inHollow(q, body));
 // A door opens at once for whoever walks into it. The referee hears of it and tells the rest.
 let doorT = 0, doorWas = null;
 function doors(wx, wz) {
   const w = hypot(wx, wz); if (w < 0.3 || tucked || !["ground", "air", "slide"].includes(body.mode)) return;
   const q = pushing(body, wx / w, wz / w, items.values()); if (!q || (q === doorWas && now < doorT)) return;
   doorWas = q; doorT = now + 0.9; act_({ type: "door", id: q.id });
+  if (q.kind === "slat") return; // somebody may be holding it: wait and see
   if (!q.open) arrange([{ id: q.id, kind: "door", open: facingDoor(q, body).off > 0 ? 1 : -1 }]);
 }
 function drawItems(dt) {
@@ -98,8 +133,9 @@ function drawItems(dt) {
     if (!q.mesh.visible) continue;
     q.at.x = q.x; q.at.z = q.z; q.at.y = q.at.y > q.y ? Math.max(q.y, q.at.y - 7 * dt) : q.y;
     q.mesh.position.copy(q.at);
-    if (q.kind === "door") { q.sway = (q.sway ?? q.open) + (q.open - (q.sway ?? q.open)) * damp(7, dt); q.mesh.scale.setScalar(q.s || 1); q.mesh.rotation.y = q.yaw + q.sway * SWING; }
+    if (hung(q.kind)) { if (q.rattle > now) q.sway += Math.sin(now * 46) * 0.012; q.sway = (q.sway ?? q.open) + (q.open - (q.sway ?? q.open)) * damp(7, dt); q.mesh.scale.setScalar(q.s || 1); q.mesh.rotation.y = q.yaw + q.sway * SWING; }
     else if (q.kind === "boat") { q.mesh.position.y += Math.sin(now * 1.1 + q.id) * 0.025; q.mesh.rotation.set(Math.sin(now * 0.9 + q.id) * 0.018, q.yaw, Math.sin(now * 1.3 + q.id * 2) * 0.03, "YXZ"); }
+    else if (q.kind === "roller") { const R = ROUND * (q.s || 1), a = (-q.way * q.t * span(q)) / R, x = R * Math.sin(a); q.mesh.scale.setScalar(q.s || 1); q.mesh.position.set(q.x + Math.cos(q.yaw) * x, q.y + R * (1 - Math.cos(a)), q.z - Math.sin(q.yaw) * x); q.mesh.rotation.set(0, q.yaw, a, "YXZ"); }
     else q.mesh.rotation.set(q.tilt || 0, q.yaw, 0, "YXZ");
   }
 }
@@ -107,8 +143,8 @@ function drawItems(dt) {
 function hold(o, kind, s, worn, dt) {
   if (kind === "boat" || o.kind === "boat") return aboard(o, kind, s, dt);
   const go = worn && hypot(s.vx || 0, s.vz || 0) > 0.4;
-  o.lift = (o.lift || 0) + ((!kind ? 0 : worn ? (go ? 0.13 : 0) : 1.27) - (o.lift || 0)) * damp(worn ? 16 : 11, dt);
-  if (o.kind !== kind) { o.prop?.removeFromParent(); o.prop = kind ? propObject(world.kit[kind][0]) : null; o.kind = kind; if (o.prop) stage.scene.add(o.prop); }
+  o.lift = (o.lift || 0) + ((!kind ? 0 : worn ? (go ? 0.13 : 0) : (o.rabbit || mine)?.palm || 1.27 * (o.size || 1)) - (o.lift || 0)) * damp(worn ? 16 : 11, dt);
+  if (o.kind !== kind) { o.prop?.removeFromParent(); o.prop = kind === "honey" ? pot() : kind ? propObject(world.kit[kind][0]) : null; o.kind = kind; if (o.prop) stage.scene.add(o.prop); }
   if (!o.prop) return;
   if (kind === "ladder") return o.prop.position.set(s.x - Math.sin(s.yaw) * 2.1, s.y + o.lift, s.z - Math.cos(s.yaw) * 2.1), void o.prop.rotation.set(Math.PI / 2 - 0.05, s.yaw, 0, "YXZ");
   o.prop.position.set(s.x, s.y + o.lift, s.z); o.prop.rotation.set(s.pk ? -0.14 : 0, s.yaw, go ? Math.sin(now * 13) * 0.05 : 0);
@@ -123,7 +159,7 @@ function aboard(o, kind, s, dt) {
   if (!o.prop) return;
   o.prop.position.set(s.x, s.y - 0.45, s.z); o.prop.rotation.set(Math.sin(now * 0.9) * 0.015, s.yaw, Math.sin(now * 1.3) * 0.02, "YXZ");
   const v = (s.vx || 0) * Math.sin(s.yaw) + (s.vz || 0) * Math.cos(s.yaw), a = (o.stroke = ((o.stroke || 0) + dt * clamp(v * 0.95, -3, 7)) % 6.283); s.stroke = a;
-  for (const m of o.prop.children) if (m.userData.k) { const k = m.userData.k, go = clamp(Math.abs(v) / 2, 0, 1); m.position.set(k * 0.92, 0.88, 0.3); m.rotation.set(0, k * Math.cos(a) * 0.55 * go, k * (-0.26 + Math.sin(a) * 0.2 * go), "YXZ"); m.scale.x = k; }
+  for (const m of o.prop.children) if (m.userData.k) { const k = m.userData.k, go = clamp(Math.abs(v) / 2, 0, 1); const q = oars(o.size || 1, a, go); m.position.set(k * (0.92 - q.in * Math.cos(q.tilt) * Math.cos(q.sweep)), 0.88 - q.in * Math.sin(q.tilt), 0.3 + q.in * Math.cos(q.tilt) * Math.sin(q.sweep)); m.rotation.set(0, k * q.sweep, k * q.tilt, "YXZ"); m.scale.x = k; }
 }
 // ---- Islands you have been to. Only the name is needed to grow one back. ---------------------
 const KEEP = 24, WORLDS = `hs.worlds.${VERSION}`;
@@ -155,16 +191,22 @@ function spawnAt(s) {
   body = createBody(s); prev = { x: s.x, y: s.y, z: s.z, yaw: body.yaw };
   emote = 0; low = false; camYaw = s.yaw ?? camYaw; camPitch = 0.2; blocked = false; pivot.set(s.x, s.y + 1.1, s.z); snaps.length = 0; stage.fresh = true;
 }
+// Making a character takes a tenth of a second here and half a second on an old tablet, most of it the first
+// of its kind. So friends who arrive together appear one after another, and while somebody looks at the title
+// with their hands still, the kinds are made ready one by one.
+let madeAt = 0; const made = (rest) => { const t = performance.now() / 1000; if (t - madeAt < rest) return false; madeAt = Infinity; requestAnimationFrame(() => (madeAt = performance.now() / 1000)); return true; };
+const kinds = SPECIES.map((_, i) => i); let touched = 0; for (const e of ["pointerdown", "pointermove", "keydown"]) addEventListener(e, () => (touched = performance.now()), { passive: true });
+const rehearse = () => { if (kinds.length && !document.hidden && performance.now() - touched > 1200 && made(0.8)) new Rabbit(0, kinds.shift()).dispose(); };
 function avatar(p) {
   let o = others.get(p.id);
   if (o && (o.rabbit.kind !== p.kind || o.rabbit.color !== p.color)) (o.rabbit.dispose(), others.delete(p.id), (o = null));
-  if (!o) { o = { rabbit: new Rabbit(p.color, p.kind), steps: 0, tag: label(p.name) }; stage.scene.add(o.rabbit.root); o.rabbit.root.add(o.tag); others.set(p.id, o); }
+  if (!o) { if (!made(0.25)) return null; o = { rabbit: new Rabbit(p.color, p.kind), size: who(p.kind).size, steps: 0, tag: label(p.name) }; stage.scene.add(o.rabbit.root); o.rabbit.root.add(o.tag); others.set(p.id, o); }
   return o;
 }
 function dress() {
   const p = me() || { color: 0, kind: stats().kind, look: stats().hat };
   if (!mine || mine.kind !== p.kind || mine.color !== p.color) (mine?.dispose(), (mine = new Rabbit(p.color, p.kind)), stage.scene.add(mine.root));
-  mine.wear(p.look, hat);
+  mine.wear(p.look, hat); self.size = who(p.kind).size;
 }
 const drop = (o) => (o.rabbit.dispose(), o.prop?.removeFromParent());
 function label(text) {
@@ -189,6 +231,7 @@ function edge({ x, z, r }) { const p = hunt.geometry.attributes.position, tall =
 // ---- Messages ------------------------------------------------------------------------------
 // While an island is growing, whatever else arrives waits its turn.
 let busy = false, waiting = [];
+let heir = null; // who is taking over from a host who left
 async function onMessage(m) {
   if (!m || (busy && waiting.push(m))) return;
   if (m.type === "welcome" || m.type === "world") {
@@ -204,8 +247,9 @@ async function onMessage(m) {
 function handle(m) {
   if (m.type === "door") return doorState(m.up);
   if (m.type === "link") return void (m.up ? toast("Back with the others", 2.5) : toast("The connection dropped. Finding the way back…", 30));
+  if (m.type === "heir") { $("menu").hidden = $("loading").hidden = true; clear(); heir = m; return void toast(m.me ? "The host has left. You are the host now…" : `The host has left. ${m.name} is taking over…`, 30); }
   if (m.type === "full" || m.type === "stale") return leave(m.type === "full" ? "That room already has eight players." : "You and the host have different versions of the game. Reload this page, and ask the host to reload theirs.");
-  if (m.type === "welcome") { if (!m.back) spawnAt(facing(m.spawn)); reply = true; if (m.print && m.print !== (world.print ??= fingerprint(world))) toast("This browser grew the island a little differently from the host's. Try the same browser as your friend.", 9); }
+  if (m.type === "welcome") { if (heir) (toast(heir.me ? "You are the host now. Everybody keeps their place and points. The new room code is in the menu." : `${heir.name} is the host now. Everybody keeps their place and points.`, 7), (heir = null)); if (!m.back) spawnAt(facing(m.spawn)); reply = true; if (m.print && m.print !== (world.print ??= fingerprint(world))) toast("This browser grew the island a little differently from the host's. Try the same browser as your friend.", 9); }
   else if (m.type === "world") { remember(); spawnAt(facing(world.hearths[0].spots[(me()?.color || 0) % 8])); link?.send({ type: "ready" }); toast(`${world.mood.name} on ${world.seed}, ${world.land.lay.toLowerCase()}`, 4); }
   else if (m.type === "room") {
     const was = role(), old = room?.phase; room = m; clockEnd = m.left === null ? null : now + m.left;
@@ -214,7 +258,7 @@ function handle(m) {
     if (was === "hider" && role() === "seeker" && m.phase === "seek") toast("Found! Now you are seeking too.");
     if (m.phase === "load") $("loading").hidden = false;
     else if (old === "load") $("loading").hidden = true;
-    if (m.phase !== "seek") rumours = []; if (m.phase !== "stars") night();
+    if (m.phase !== "seek") rumours = []; if (m.phase !== "stars") night(); if (m.phase !== "honey") honey.set(null);
     home = world.hearths[m.meet] || null;
     for (const [id, o] of others) if (!m.players.some((q) => q.id === id)) (drop(o), others.delete(id));
     refresh();
@@ -222,9 +266,10 @@ function handle(m) {
     if (m.spawns[myId]) spawnAt(facing(m.spawns[myId]));
     emote = 0; count = 0; stage.wipe(); replay.clear(); birds = []; rumours = []; wisp.heat = 0; wisp.led = 0; closeMap(); closeMenu();
     const r = m.mode === "tag" ? null : role();
-    setTimeout(() => { if (room.phase === "stars") toast(people() > 1 ? "Twelve stars have come down. Find more than anybody else!" : "Twelve stars have come down around this fire. How fast can you find them all?", 5); else if (room.settings.mode === "sardines" && room.phase === "hide" && people() > 2) toast(role() === "hider" ? "You are the sardine. Hide somewhere with room for everyone." : "Somebody is hiding. When you find them, squeeze in and hide there too.", 6); else if (room.phase === "tag") toast(role() === "it" ? "You are it! Catch somebody." : "Run! Stay out of reach.", 4); else if (room.phase === "hide" && !lessons) toast(role() === "hider" ? "Go! Find somewhere nobody would think to look." : room.players.some((p) => p.bot) ? "Three critters are hidden out there." : "They are off to hide. Get to know the land until time is up.", 5); }, 100);
+    setTimeout(() => { if (room.phase === "honey") toast(people() > 1 ? "Shh! An old bear is asleep beside its honey. Carry off more pots than anybody else." : "Shh! An old bear is asleep beside its honey. Tiptoe in and carry every pot out of the ring.", 6); else if (room.phase === "stars") toast(people() > 1 ? "Twelve stars have come down. Find more than anybody else!" : "Twelve stars have come down around this fire. How fast can you find them all?", 5); else if (room.settings.mode === "sardines" && room.phase === "hide" && people() > 2) toast(role() === "hider" ? "You are the sardine. Hide somewhere with room for everyone." : "Somebody is hiding. When you find them, squeeze in and hide there too.", 6); else if (room.phase === "tag") toast(role() === "it" ? "You are it! Catch somebody." : "Run! Stay out of reach.", 4); else if (room.phase === "hide" && !lessons) toast(role() === "hider" ? "Go! Find somewhere nobody would think to look." : room.players.some((p) => p.bot) ? "Three critters are hidden out there." : "They are off to hide. Get to know the land until time is up.", 5); }, 100);
   } else if (m.type === "place") (spawnAt(facing(m)), closeMap());
   else if (m.type === "stars") night(m.list);
+  else if (m.type === "honey") { const mood = honey.set(m, world.height); if (mood === "stirring") sound.play("grunt", m, 1, 60), input.rumble(0.2, 0.3, 120); else if (mood === "looking") sound.play("yawn", m, 1, 60); }
   else if (m.type === "items") m.all ? layout(m.items) : arrange(m.items);
   else if (m.type === "charms") { [...m.on].forEach((c, i) => c !== taken[i] && stage.world.userData.charm(i, c === "0")); taken = m.on; }
   else if (m.type === "rumours") { if (role() === "seeker" && m.list.some((q) => { const o = rumours.find((r) => r.id === q.id); return !o || o.r !== q.r; }) && rumours.length) (shrank = now + 6), sound.play("page"); rumours = m.list; }
@@ -235,10 +280,11 @@ function handle(m) {
     if (carry !== m.kind) sound.play(m.kind === "boat" || carry === "boat" ? "oar" : m.kind ? "lift" : "set");
     if (m.kind === "boat" && carry !== "boat") { Object.assign(body, { x: m.x, y: m.y, z: m.z, yaw: m.yaw ?? body.yaw, vx: 0, vy: 0, vz: 0, mode: "row", h: 1.25, rope: null, oar: 0, spin: 0, push: 0 }); prev = { x: body.x, y: body.y, z: body.z, yaw: body.yaw }; }
     else if (carry === "boat" && m.kind !== "boat" && body.mode === "row") hopOut();
-    if (m.tucked && !tucked) (free = false), sound.play("grab");
+    const news = m.tucked && !tucked; if (news) (free = false), sound.play("grab");
     (carry = m.kind), (tucked = m.tucked); mineNow = { ...m, slip: m.slip ? now + m.slip : 0, frost: m.frost ? now + m.frost : 0, ask: m.ask ? now + m.ask : 0 };
     if (tucked && !carry && body.mode !== "climb") low = true;
-    if (tucked) { if (body.mode !== "climb") (body.mode = "ground"), (body.h = 0.72); if (!carry) (body.vx = body.vy = body.vz = 0), Object.assign(body, { x: m.x, y: m.y, z: m.z }), Object.assign(prev, { x: m.x, y: m.y, z: m.z }); }
+    if (tucked) { if (body.mode !== "climb") (body.mode = "ground"), (body.h = m.statue == null ? 0.72 : 1.25); if (!carry) (body.vx = body.vy = body.vz = 0), Object.assign(body, { x: m.x, y: m.y, z: m.z }), Object.assign(prev, { x: m.x, y: m.y, z: m.z }); }
+    if (news && shutIn()) (camYaw = shutIn().yaw), (camPitch = 0.06);
   } else if (m.type === "snap") { if (m.b) friends.moved(m.b); if (snaps.length && m.t <= snaps.at(-1).t) { if (snaps.at(-1).t - m.t < 2) return; snaps.length = 0; } m.p = m.p.map((q) => ({ h: 1.25, vx: 0, vy: 0, vz: 0, nx: 0, ny: 0, nz: 0, l: false, pk: false, e: 0, ...q })); snaps.push(m); if (snaps.length > 40) snaps.shift(); if (Math.abs(m.t - 0.12 - playT) > 0.5) playT = m.t - 0.12; }
   else if (m.type === "event") onEvent(m);
   else if (m.type === "results") { results(m); toast(m.why, 4); sound.play("found"); }
@@ -253,18 +299,25 @@ function onEvent(e) {
   else if (e.kind === "star") { const q = sky[e.i]; if (q) { q.got = true; q.mesh.visible = q.ray.visible = false; stage.puff(q, 26, { color: 0xffd77a, up: 2.4, out: 2.2, size: 0.2, fall: 0.2, life: 1, y: 0, fade: 0.9 }); } if (e.id === myId) { count++; sound.play("star"); input.rumble(0.3, 0.7, 140); earned({ stars: 1 }); } else sound.play("star", q); if (e.left) toast(e.id === myId ? `A star! ${e.left} left` : `${e.name} found a star. ${e.left} left`, 1.8); }
   else if (e.kind === "squeezed") { sound.play("found"); toast(e.id === myId ? (e.left ? "Found them! Now squeeze in and stay hidden." : "Found them, last of all") : `${e.name} has gone quiet. ${e.left} still looking.`, 4); }
   else if (e.kind === "found") (input.rumble(0.7, 0.7, 260), toast(e.id === myId ? "You were found" : `${e.name} was found`), sound.play("found"), mark(e, "#ffd257", 6), e.by === myId && earned({ found: 1 }));
+  else if (e.kind === "gotpot") (sound.play("lift"), input.rumble(0.1, 0.3, 90));
+  else if (e.kind === "pot") { stage.puff(e, 18, { color: 0xffc04a, up: 2, out: 1.4, size: 0.16, life: 1, y: 0.9, fade: 0.9 }); sound.play("star", e.id === myId ? null : e); if (e.left) toast(e.id === myId ? `Got one! ${e.left} still to fetch` : `${e.name} got a pot. ${e.left} left`, 2.2); }
+  else if (e.kind === "spotted") { sound.play("tagged", e.id === myId ? null : e); if (e.id === myId) input.rumble(0.7, 0.5, 200), toast("It saw you move! The bear gives you a sleepy wave.", 3); else toast(`${e.name} was spotted`, 2); }
+  else if (e.kind === "nolair") toast("No bear sleeps near this campfire. Try from another one, or in a new world.", 4);
   else if (e.kind === "tagged") ([e.id, e.by].includes(myId) && input.rumble(0.9, 0.6, 220), toast(e.id === myId ? "You are it!" : e.by === myId ? `Tagged ${e.name}!` : `${e.name} is it`, 2), sound.play("tagged"), stage.puff(e, 16, { color: 0xffd68a, up: 2, size: 0.2, y: 0.8 }));
   else if (e.kind === "birds") { stage.flock(e); sound.play("birds", e, 1, 420); birds.push({ x: e.x, z: e.z, till: now + 25 }); if (r === "hider" && near) toast("You broke cover. The birds told everyone where.", 4); else (mark(e, "#ffffff", 9), toast("Birds! Somebody broke cover.", 3.5)); }
   else if (e.kind === "slip") (toast(`${e.name} has slipped away. Seekers have lost the trail.`, 4), sound.play("slip"));
   else if (e.kind === "settled") toast("This is your new den", 3);
   else if (e.kind === "charm") { const [a, b] = CHARMS[e.of]; toast(`${r === "seeker" ? b : a}! ${input.kind === "touch" ? "Tap it" : `Press ${input.names["c" + (1 + Object.keys(CHARMS).indexOf(e.of))]}`} to use it.`, 3.5); sound.play("charm"); stage.puff(body, 20, { color: CHARM[e.of], up: 1.8, out: 1.6, size: 0.2, fall: 0, life: 1, y: 0.6, fade: 0.9 }); earned({ charms: 1 }); }
   else if (e.kind === "helping") { const f = e.id != null && friends.all.get(e.id); if (!f) { if (helping) (low = helping.low), (helping = null), toast("You moved away too soon. Go back and stay beside it.", 2.5); return; } helping = { id: e.id, low, say: FRIENDS[f.kind].busy, at: now, need: e.need }; low = true; }
+  else if (e.kind === "pulling") pulling = e.id == null ? null : { id: e.id, at: now, need: e.need };
+  else if (e.kind === "rattle") { const q = items.get(e.id); if (q) q.rattle = now + 0.42; sound.play("rattle", e, 1, 20); if (locked() && q && closet(body, [q])) hint("Somebody is pulling at the door. You are holding it shut, but not for long.", null, 2.5); }
+  else if (e.kind === "stir") { cloths.stir(e.id); sound.play("cloth", e, 1, 14); }
   else if (e.kind === "helped") helped(e, r);
   else if (e.kind === "used") used(e);
   else if (e.kind === "alone") toast(`That game needs at least ${e.need === 3 ? "three" : "two"} players. Open a room and send your friends the link.`, 4);
   else if (e.kind === "noise") { if (e.of === "bubbles") { stage.puff({ ...e, y: e.y }, 8, { color: 0xe4f6ff, up: 0.5, out: 0.5, size: 0.12, fall: 0, life: 0.9, y: 0.03, fade: 0.8 }); return sound.play("bubbles", e, 1, 26); } if (e.of === "door") return void (r === "seeker" && mark(e, "#fff3cf", 1.8)); sound.play(e.of === "acorn" ? "acorn" : "rustle", e, 1, 60); stage.puff(e, 7, { color: 0x7f9a4a, up: 1.8, size: 0.13, y: 0.5, fade: 0.9 }); shakes.push({ x: e.x, y: e.y, z: e.z, vx: 7, vz: 0, till: now + 0.9 }); if (r === "seeker") mark(e, "#fff3cf", 1.8); }
   else if (e.kind === "throw") { const q = new THREE.Mesh(acornG, acornM); stage.scene.add(q); flights.push({ q, from: e.from, to: e.to, T: Math.max(0.05, e.time), t: 0 }); sound.play("throw", e.from); }
-  else if (e.kind === "cannot") (sound.play("no"), hint(e.of === "lift" ? "Something is in the way. Go round to a side you can see from." : e.of === "shallow" ? "Too shallow to duck under here. Try the deeper side of the lily pads." : "That will not work here."));
+  else if (e.kind === "cannot") (sound.play("no"), hint(e.of === "lift" ? "Something is in the way. Go round to a side you can see from." : e.of === "shallow" ? "Too shallow to duck under here. Try the deeper side of the lily pads." : e.of === "stood" ? "Somebody is already standing there. Try another plinth." : e.of === "taken" ? "Somebody is already hiding in there. Look for another place." : "That will not work here."));
   else if (e.kind === "asked") { if (!e.way) hint("Your wisp feels nothing. Somebody may be under frost, or slipping away."); else (wisp.way = e.way), (wisp.led = now + 5), sound.play("warmer", null, 3), hint(e.inside ? `Your wisp leans towards somebody${e.way[1] > 0.45 ? ", and up" : e.way[1] < -0.45 ? ", and down" : ""}. Follow it, then ask again.` : "Your wisp points to the search area. Get inside the ring, then ask again."); }
   else if (e.kind === "wait") hint(`You can go back to a campfire again in ${e.left} seconds.`);
   else if (e.kind === "noroom") (toast(e.door ? "Somebody is in the way" : "No room to put it down here", 1.6), sound.play("no"));
@@ -294,7 +347,7 @@ const clockText = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).pad
 function results(m) {
   const box = $("results"), line = (text, tag = "div") => box.append(el(tag, { textContent: text })), solo = m.players.some((q) => q.where), p = m.players.find((q) => q.id === myId);
   box.innerHTML = ""; line(m.why, "h3");
-  if (m.stars) return starResults(m, line);
+  if (m.stars || m.honey) return starResults(m, line);
   if (m.squash) { for (const q of [...m.players].sort((a, b) => a.place - b.place)) line(q.place ? `${q.name}: ${["", "first", "second", "third"][q.place] || q.place + "th"} to find them` : q.role === "hider" ? `${q.name}: hid for ${clockText(q.lasted)}` : `${q.name}: still looking`); earned({ rounds: 1 }); return; }
   const won = solo && !m.players.some((q) => q.role === "hider"); let daily = 0;
   if (won) line(`You found all three in ${clockText(m.took)}.`);
@@ -312,10 +365,10 @@ function results(m) {
 
 // Each campfire has its own twelve stars, always the same, so there is a time to beat.
 function starResults(m, line) {
-  const alone = m.players.length === 1, p = m.players.find((q) => q.id === myId), all = p?.stars === m.stars;
-  if (!alone) for (const q of [...m.players].sort((a, b) => b.stars - a.stars)) line(`${q.name}: ${q.stars} ${q.stars === 1 ? "star" : "stars"}`);
-  else if (!all) line(`You found ${p?.stars || 0} of ${m.stars}.`);
-  else { const key = `hs.stars.${VERSION}.${m.seed}.${m.fire}`, old = +localStorage[key] || 0, best = old ? Math.min(old, m.took) : m.took; try { localStorage[key] = best; } catch {} line(`All ${m.stars} in ${clockText(m.took)}.`); line(!old ? "That is your time to beat at this fire." : m.took < old ? "Your best yet at this fire!" : `Your best here is ${clockText(old)}.`); }
+  const alone = m.players.length === 1, p = m.players.find((q) => q.id === myId), goal = m.stars || m.honey, all = p?.stars === goal, [one, many] = m.honey ? ["pot", "pots"] : ["star", "stars"];
+  if (!alone) for (const q of [...m.players].sort((a, b) => b.stars - a.stars)) line(`${q.name}: ${q.stars} ${q.stars === 1 ? one : many}`);
+  else if (!all) line(m.honey ? `You carried off ${p?.stars || 0} of ${goal} pots.` : `You found ${p?.stars || 0} of ${goal}.`);
+  else { const key = `hs.${many}.${VERSION}.${m.seed}.${m.fire}`, old = +localStorage[key] || 0, best = old ? Math.min(old, m.took) : m.took; try { localStorage[key] = best; } catch {} line(`All ${goal} in ${clockText(m.took)}.`); line(!old ? "That is your time to beat at this fire." : m.took < old ? "Your best yet at this fire!" : `Your best here is ${clockText(old)}.`); }
   earned({ rounds: 1 });
 }
 
@@ -365,24 +418,24 @@ function refresh() {
   if (!room) return;
   const host = room.host === myId, idle = idleHost(), s = room.settings, humans = people();
   $("where").textContent = s.seed;
-  $("hostbox").style.display = idle ? "grid" : "none"; $("waiting").hidden = idle; $("waiting").textContent = ["lobby", "results"].includes(room.phase) ? `The host starts the round. Explore while you wait. Everyone meets at ${home?.name || "the campfire"}.` : room.phase === "stars" ? "Touch a star to take it. They are marked on your map, and each has a beam of light above it." : room.settings.mode === "sardines" && humans > 2 ? (role() === "hider" ? "Stay hidden while the others look for you." : "Find whoever is hiding, then hide there with them.") : room.phase === "load" ? "Growing the next island." : s.mode === "tag" ? "Tag is under way. Stay inside the ring, and spend as little time as you can being it." : role() === "hider" ? "You are hiding. Where you are when the seekers set out becomes your den. " + (room.settings.seek ? "Outlast the clock to win." : "There is no time limit: stay hidden until the others give up, and you win.") : `You are seeking, with ${room.players.filter((p) => p.role === "hider").length} still hidden. Follow your wisp, and search the orange circles on your map.`; $("end").hidden = !host || idle || room.phase === "load";
+  $("hostbox").style.display = idle ? "grid" : "none"; $("waiting").hidden = idle; $("waiting").textContent = ["lobby", "results"].includes(room.phase) ? `The host starts the round. Explore while you wait. Everyone meets at ${home?.name || "the campfire"}.` : room.phase === "honey" ? "Creep into the ring, take a pot of honey and carry it out. When the snoring stops, keep still or get out of sight. Whoever is seen moving puts the pot back." : room.phase === "stars" ? "Touch a star to take it. They are marked on your map, and each has a beam of light above it." : room.settings.mode === "sardines" && humans > 2 ? (role() === "hider" ? "Stay hidden while the others look for you." : "Find whoever is hiding, then hide there with them.") : room.phase === "load" ? "Growing the next island." : s.mode === "tag" ? "Tag is under way. Stay inside the ring, and spend as little time as you can being it." : role() === "hider" ? "You are hiding. Where you are when the seekers set out becomes your den. " + (room.settings.seek ? "Outlast the clock to win." : "There is no time limit: stay hidden until the others give up, and you win.") : `You are seeking, with ${room.players.filter((p) => p.role === "hider").length} still hidden. Follow your wisp, and search the orange circles on your map.`; $("end").hidden = !host || idle || room.phase === "load";
   for (const k in MODES) (pressed($("m" + k), s.mode === k), ($("m" + k).disabled = humans < MODES[k])); $("hidebox").hidden = !["hide", "sardines"].includes(s.mode); $("ttag").hidden = s.mode !== "tag";
-  $("start").textContent = s.mode === "stars" ? "Bring down the stars" : humans < 2 ? "Hide three critters near me" : room.phase === "results" ? "Another round from here" : "Start a round here";
+  $("start").textContent = s.mode === "honey" ? "Find the sleeping bear" : s.mode === "stars" ? "Bring down the stars" : humans < 2 ? "Hide three critters near me" : room.phase === "results" ? "Another round from here" : "Start a round here";
   $("even").checked = !!s.even; $("hidet").value = s.hide; $("seekt").value = s.seek; $("tagt").value = s.tag; $("clues").value = s.clues; $("after").hidden = room.phase !== "results";
   $("invite").hidden = !link?.code; if (link?.code) ($("roomcode").textContent = link.code), ($("link").value = `${location.origin}${location.pathname}?room=${link.code}`);
   if (menuOpen && tab === "lands") worlds(); if (menuOpen && tab === "you") wardrobe();
-  const word = { seeker: "seeking", hider: "hiding", found: "found", it: "it!", runner: "", free: "", hunter: "" };
-  $("who").replaceChildren(...room.players.map((p) => { const i = el("i"), r = p.role === "hider" && p.ready ? "settled" : word[p.role]; i.style.background = coat(p.color).scarf; return el("div", {}, i, `${p.name}${p.id === myId ? " (you)" : ""}${p.lost ? ", reconnecting" : r ? ", " + r : ""}${room.phase === "stars" ? `, ${p.stars}` : p.score ? ` · ${p.score}` : ""}`); }));
+  const word = { seeker: "seeking", hider: "hiding", found: "found", it: "it!", runner: "", free: "", hunter: "", sneak: "", bear: "asleep" };
+  $("who").replaceChildren(...room.players.filter((p) => p.role !== "bear").map((p) => { const i = el("i"), r = p.role === "hider" && p.ready ? "settled" : word[p.role]; i.style.background = coat(p.color).scarf; return el("div", {}, i, `${p.name}${p.id === myId ? " (you)" : ""}${p.lost ? ", reconnecting" : r ? ", " + r : ""}${["stars", "honey"].includes(room.phase) ? `, ${p.stars}` : p.score ? ` · ${p.score}` : ""}`); }));
 }
 const idleHost = () => room?.host === myId && idle();
 let hushT = 0, outT = 0, hudKey = "", charmKey = "";
 function hud(dt) {
   const p = me(); if (!p) return;
   const left = clockEnd === null ? null : Math.max(0, clockEnd - now), hiding = room.players.filter((q) => q.role === "hider").length, seek = room.phase === "seek" && p.role === "seeker", names = input.names, sardine = room.settings.mode === "sardines" && people() > 2;
-  $("clock").firstChild.textContent = room.phase === "lobby" ? room.settings.seed : room.phase === "results" ? "Round over" : left === null ? (room.phase === "seek" ? clockText(now - outT) : "No limit") : room.phase === "stars" && people() < 2 ? clockText(480 - left) : clockText(Math.ceil(left));
-  $("clock").lastChild.textContent = lessons ? "Learning to play" : { load: "", lobby: room.host === myId ? "Explore, or start a round" : "Waiting for the host to start", stars: `${sky.filter((q) => !q.got).length} stars left`, hide: p.role === "seeker" ? (sardine ? "Wait while they hide" : "Scout the land while they hide") : p.ready ? "Settled in" : "Find somewhere to hide", seek: p.role === "seeker" ? (sardine ? `${hiding > 1 ? hiding + " are" : "One is"} hidden` : `${hiding} still hidden`) : mineNow.slip > now ? `Slipping away, ${Math.ceil(mineNow.slip - now)} s left` : mineNow.frost > now ? `Under frost, ${Math.ceil(mineNow.frost - now)} s left` : "Stay hidden", tag: p.role === "it" ? "You are it" : "Stay out of reach", results: "Free to roam" }[room.phase];
+  $("clock").firstChild.textContent = room.phase === "lobby" ? room.settings.seed : room.phase === "results" ? "Round over" : left === null ? (room.phase === "seek" ? clockText(now - outT) : "No limit") : ["stars", "honey"].includes(room.phase) && people() < 2 ? clockText((room.phase === "honey" ? 420 : 480) - left) : clockText(Math.ceil(left));
+  $("clock").lastChild.textContent = lessons ? "Learning to play" : { load: "", lobby: room.host === myId ? "Explore, or start a round" : "Waiting for the host to start", stars: `${sky.filter((q) => !q.got).length} stars left`, honey: honey.h ? `${p.stars || 0} yours, ${honey.h.left} by the bear` : "", hide: p.role === "seeker" ? (sardine ? "Wait while they hide" : "Scout the land while they hide") : p.ready ? "Settled in" : "Find somewhere to hide", seek: p.role === "seeker" ? (sardine ? `${hiding > 1 ? hiding + " are" : "One is"} hidden` : `${hiding} still hidden`) : mineNow.slip > now ? `Slipping away, ${Math.ceil(mineNow.slip - now)} s left` : mineNow.frost > now ? `Under frost, ${Math.ceil(mineNow.frost - now)} s left` : "Stay hidden", tag: p.role === "it" ? "You are it" : "Stay out of reach", results: "Free to roam" }[room.phase];
   if (left !== null && left < 5.05 && left > 0 && Math.ceil(left) !== lastTick && room.phase !== "results") (lastTick = Math.ceil(left)), sound.play("tick");
-  $("warm").hidden = !seek;
+  $("warm").hidden = !seek && room.phase !== "honey"; $("warm").children[0].style.display = $("warm").children[1].style.display = seek ? "" : "none";
   if (seek) { [...$("warm").firstChild.children].forEach((i, k) => (i.style.background = wisp.heat > k ? HEAT[Math.max(1, wisp.heat)] : "")); $("warm").children[1].textContent = !wisp.ever ? "" : wisp.dim ? "Your wisp feels nothing" : `${WARM[wisp.heat]}${wisp.trend > 0 ? ", warmer than before" : wisp.trend < 0 ? ", colder than before" : ""}${wisp.high > 0 ? ", above you" : wisp.high < 0 ? ", below you" : ""}`; }
   guide(seek, dt);
   if (hintOff && now > hintOff) ($("hint").hidden = true), (hintOff = 0);
@@ -394,14 +447,14 @@ function hud(dt) {
   if (act && (act.say !== hide.say || !keys.some(([k]) => k === "hide"))) keys.push(["act", act.say]);
   if (use && use.say !== act?.say) keys.push(["use", use.say]);
   if (p.role === "hider" && room.phase === "seek" && mineNow.slips > 0 && !(mineNow.slip > now)) keys.push(["slip", "Slip away"]);
-  if (tucked) keys.push(["jump", "Hold to peek"]); else if (m === "air" && !body.tired) keys.push(["jump", "Open the leaf"]); else if (m === "climb") keys.push(["jump", "Leap"]); else if (m === "zip") keys.push(["jump", "Jump off"]);
+  if (tucked) shutIn() || keys.push(["jump", "Hold to peek"]); else if (m === "air" && !body.tired) keys.push(["jump", "Open the leaf"]); else if (m === "climb") keys.push(["jump", "Leap"]); else if (m === "zip") keys.push(["jump", "Jump off"]);
   if (room.phase === "results") keys.push(["menu", "See how it went"]);
   if (!lessons) keys.push(["map", idle() ? "Map and travel" : "Map"]);
   if (idleHost() || lessons) keys.push(["start", lessons ? "Skip this one" : room.phase === "results" ? "Another round" : "Start a round"]);
   // What you can do with a thing is written over the thing itself, and the rest along the bottom.
-  const held = carry && carry !== "boat", over = held ? ["hide", "act", "use"] : act?.at ? ["act"] : [], on = keys.filter(([a]) => over.includes(a)), rest = keys.filter((q) => !on.includes(q));
+  const held = carry && carry !== "boat", over = held ? ["hide", "act", "use"] : act?.at ? [act.say === hide.say && keys.some(([k]) => k === "hide") ? "hide" : "act"] : [], on = keys.filter(([a]) => over.includes(a)), rest = keys.filter((q) => !on.includes(q));
   tagAt = !on.length || menuOpen || mapOpen ? null : held ? { x: body.x, y: body.y + (tucked ? 1.5 : 2.7), z: body.z, own: true } : act.at;
-  $("busy").hidden = !helping; if (helping) ($("busy").firstChild.textContent = helping.say), ($("busy").lastChild.firstChild.style.width = Math.min(1, (now - helping.at) / helping.need) * 100 + "%");
+  $("busy").hidden = !helping && !pulling; if (pulling) ($("busy").firstChild.textContent = "It is being held shut. Keep pulling"), ($("busy").lastChild.firstChild.style.width = Math.min(1, (now - pulling.at) / pulling.need) * 100 + "%"); if (helping) ($("busy").firstChild.textContent = helping.say), ($("busy").lastChild.firstChild.style.width = Math.min(1, (now - helping.at) / helping.need) * 100 + "%");
   const k = JSON.stringify([keys, on.length, names, input.kind, input.pads]); if (k !== hudKey) (hudKey = k), prompts(rest, names), tags(on, names);
   const some = ["hide", "seek"].includes(room.phase) && !(p.role === "seeker" && room.phase === "hide"), ck = some ? JSON.stringify([mineNow.charms, p.role, names.c1]) : "";
   if (ck !== charmKey) { charmKey = ck; $("charms").replaceChildren(...(some ? Object.entries(CHARMS).filter(([c]) => mineNow.charms[c]).map(([c, names]) => { const d = el("div"); const n = "c" + (1 + Object.keys(CHARMS).indexOf(c)); input.button(d, n); d.innerHTML = `<kbd>${input.kind === "touch" ? "Tap" : input.names[n].replace("D-pad ", "")}</kbd><b>${names[p.role === "seeker" ? 1 : 0]} <em>${mineNow.charms[c] > 1 ? "×" + mineNow.charms[c] : ""}</em></b>`; d.firstChild.style.background = "#" + CHARM[c].toString(16).padStart(6, "0"); return d; }) : [])); }
@@ -410,7 +463,7 @@ function hud(dt) {
   if (name !== here && (hereT += dt) > 0.8) { here = name; hereT = 0; $("place").textContent = name; }
   // The first time something new shows up, say what it is. One at a time, and never over another message.
   if (now > hushT && !hintOff && !toastOff && !mapOpen && !menuOpen && room.phase !== "load") {
-    const say = first({ touch: input.kind === "touch" && !lessons && (input.pads ? "pads" : "stick"), seeking: seek, hiding: p.role === "hider" && room.phase === "seek", area: rumours.length, warm: wisp.ever && wisp.heat > 0, den: mineNow.den, sky: !!world.sky && idle(), deep: !!world.deep && idle(), friend: !!friends.near(body, 36), birds: birds.length, tired: body.tired, strength: tucked ? 1 : body.stamina, tag: room.phase === "tag" && room.ring, charms: mineNow.charms });
+    const say = first({ touch: input.kind === "touch" && !lessons && (input.pads ? "pads" : "stick"), seeking: seek, hiding: p.role === "hider" && room.phase === "seek", area: rumours.length, warm: wisp.ever && wisp.heat > 0, den: mineNow.den, sky: !!world.sky && idle(), deep: !!world.deep && idle(), friend: !!friends.near(body, 36), birds: birds.length, shut: !!shutIn(), statue: !!posing(), garden: seek && world.statues.some((q) => q.kind != null && hypot(q.x - body.x, q.z - body.z) < 13 && Math.abs(q.y - body.y) < 4), rolls: !!world && firmly(p) && [...items.values()].some((q) => q.kind === "roller" && beside(q, body).gap < 2.2 && Math.abs(beside(q, body).up) < 1.5), tired: body.tired, strength: tucked ? 1 : body.stamina, tag: room.phase === "tag" && room.ring, charms: mineNow.charms });
     if (say) hint(say, null, 9), (hushT = now + 13);
   }
   if (toastOff && now > toastOff) ($("toast").style.opacity = 0), (toastOff = 0);
@@ -419,6 +472,11 @@ function hud(dt) {
 function area() { let best = null, least = 1e9; for (const q of rumours) { const d = hypot(q.x - body.x, q.z - body.z), v = d - q.r; if (v < least) (least = v), (best = q); } return best && { ...best, away: Math.max(0, least) }; }
 let near_ = null;
 function guide(seek) {
+  const h = room.phase === "honey" && honey.h, label = $("area").lastChild; hunt.material.uniforms.c.value.set(h ? honey.tint() : "#ff9a4d");
+  if (h) {
+    const d = hypot(h.x - body.x, h.z - body.z), away = Math.max(0, d - h.r), noisy = honey.noise(me().kind, body, room.settings.even); near_ = { x: h.x, z: h.z, r: h.r, away: away || 0.01 * (h.mood !== "asleep") };
+    $("area").hidden = false; $("area").firstChild.hidden = !away; $("area").firstChild.style.transform = `rotate(${-wrap(Math.atan2(h.x - body.x, h.z - body.z) - camYaw)}rad)`; label.textContent = honey.say({ carrying: mineNow.honey, shy: mineNow.shy, away: away > 3 ? d : 0, noisy }); return;
+  }
   near_ = seek ? area() : null; $("area").hidden = !near_; if (!near_) return;
   const a = Math.atan2(near_.x - body.x, near_.z - body.z), inside = !near_.away; $("area").firstChild.hidden = inside; $("area").firstChild.style.transform = `rotate(${-wrap(a - camYaw)}rad)`;
   $("area").lastChild.textContent = `${inside ? (near_.r < 40 ? "Very close now. Look inside, under and on top of things" : "Inside the search area. Somebody is hiding in this ring") : `Search area ${Math.round(near_.away)} m away`}${shrank > now ? ". It just got smaller" : ""}`;
@@ -456,12 +514,12 @@ function hearths(dt) {
 let chartTo = null;
 const zoom = { x: 0, z: 0, m: whole }, mini = $("mini").getContext("2d"), big = $("chart").getContext("2d"); let miniIn = 0;
 function overlay(unit) {
-  const who_ = []; for (const [id, o] of others) { const p = room.players.find((q) => q.id === id); if (o.at && o.rabbit.root.visible && p && (p.role !== "hider" || role() === "hider")) who_.push({ x: o.at.x, z: o.at.z, color: coat(p.color).scarf, name: unit > 1.9 ? "" : p.name }); }
+  const who_ = []; for (const [id, o] of others) { const p = room.players.find((q) => q.id === id); if (o.at && o.shown && p && (p.role !== "hider" || role() === "hider")) who_.push({ x: o.at.x, z: o.at.z, color: coat(p.color).scarf, name: unit > 1.9 ? "" : p.name }); }
   who_.push({ x: body.x, z: body.z, yaw: body.yaw, color: coat(me()?.color || 0).scarf });
   const cross = mapOpen && input.kind === "pad";
   const spot = lessons?.target; birds = birds.filter((b) => b.till > now);
   const pals = role() === "seeker" && room.phase === "seek" ? [...friends.all.values()].filter((q) => (q.state === "stuck" ? hypot(q.x - body.x, q.z - body.z) < 60 : q.id === guideId)).map((q) => ({ x: q.x, z: q.z, free: q.state !== "stuck" })) : [];
-  return { unit, cross, friends: pals, stars: sky.filter((q) => !q.got), fires: world.hearths.map((h) => ({ x: h.x, z: h.z, name: h.name, found: fires.has(h.id), meet: h === home && idle() && people() > 1 })), people: who_, pin: pin || (spot && { x: spot.x, z: spot.z }), birds, ring: room.phase === "tag" ? room.ring : null, den: mineNow.den, rumours: room.phase === "seek" ? rumours.filter((q) => role() === "seeker" || q.id === myId).map((q) => ({ ...q, text: role() === "seeker" ? "Somebody hides in here" : "They are looking here" })) : [] };
+  return { unit, cross, friends: pals, stars: sky.filter((q) => !q.got), fires: world.hearths.map((h) => ({ x: h.x, z: h.z, name: h.name, found: fires.has(h.id), meet: h === home && idle() && people() > 1 })), people: who_, pin: pin || (spot && { x: spot.x, z: spot.z }), birds, ring: room.phase === "tag" ? room.ring : room.phase === "honey" && honey.h ? { x: honey.h.x, z: honey.h.z, r: honey.h.r, lair: true } : null, den: mineNow.den, rumours: room.phase === "seek" ? rumours.filter((q) => role() === "seeker" || q.id === myId).map((q) => ({ ...q, text: role() === "seeker" ? "Somebody hides in here" : "They are looking here" })) : [] };
 }
 function drawMini(dt) { if ((miniIn -= dt) > 0 || !chart) return; miniIn = 0.08; chart.draw(mini, 356, 356, { x: body.x, z: body.z, m: 230 }, overlay(2)); }
 let keyT = 0;
@@ -490,50 +548,61 @@ const lerpBody = (a, b, k) => ({ ...b, x: a.x + (b.x - a.x) * k, y: a.y + (b.y -
 function simulate(dt) {
   const p = me(), frozen = menuOpen || mapOpen || room.phase === "load", s = Math.sin(camYaw), c = Math.cos(camYaw), f = frozen ? 0 : input.f, r = frozen ? 0 : input.r;
   acc = Math.min(acc + dt, 0.1);
+  if (aim && (f || r || !low || tucked || now > aim.till || hypot(aim.x - body.x, aim.z - body.z) < 0.14)) aim = null;
   // Curled up, any step gets you up again, once you have let go of the keys you arrived with.
   if (tucked && !carry) { if (!f && !r) free = true; else if (free) (link.send({ type: "untuck" }), (tucked = false), (free = false)); }
   // Down low: hidden while still, crawling while not. Anything but the ground ends it.
   if (low && (["climb", "swim", "zip", "row", "glide", "mantle"].includes(body.mode) || (body.mode === "air" && body.airT > 0.25))) low = false;
-  stillT = low && !tucked && !carry && !f && !r && body.mode === "ground" && hypot(body.vx, body.vz) < 0.5 ? stillT + dt : 0;
+  stillT = low && !aim && !tucked && !carry && !f && !r && body.mode === "ground" && hypot(body.vx, body.vz) < 0.5 ? stillT + dt : 0;
   if (stillT > 0.18 && mayHide(p) && now > askT) (askT = now + 0.6), act_({ type: "tuck" });
   peek += ((tucked && !frozen && input.is("jump") ? 1 : 0) - peek) * damp(12, dt); if (peek < 0.01) peek = 0;
   let jump = !frozen && input.hit("jump") && !tucked, let_go = !frozen && input.hit("drop") && !tucked, dive = low && diveT === 1; const leapt = jump, dropped = let_go, from = body.mode; diveT = 0; if (jump) low = false;
-  const it = p?.role === "it", T = tune(p?.kind ?? 0, { even: room.settings.even, carry: !!carry, under: under(), it, rested: rested > now }), still = peek > 0.3, heard = [];
+  const it = p?.role === "it", T = tune(p?.kind ?? 0, { even: room.settings.even, carry: !!carry || mineNow.honey, under: under(), it, rested: rested > now }), still = peek > 0.3, heard = [];
   const env = { col, water: world.water, ropes: carry ? null : steps.length ? (steps.near = steps.filter((q) => Math.abs(q.a.x - body.x) < 8 && Math.abs(q.a.z - body.z) < 8)).length ? [...world.ropes, ...steps.near] : world.ropes : world.ropes, updrafts: world.updrafts, limit: world.limit, ring: room.phase === "tag" ? room.ring : null };
   if (!frozen) doors(s * f - c * r, c * f + s * r);
+  rocks(dt, s * f - c * r, c * f + s * r, p);
   while (acc >= DT) {
     acc -= DT; prev = { x: body.x, y: body.y, z: body.z, yaw: body.yaw };
     if (locked()) continue;
-    step(body, { x: still ? 0 : s * f - c * r, z: still ? 0 : c * f + s * r, f, r, crouch: under() || low, crouchPressed: dive, dropPressed: let_go, sprint: !frozen && input.is("drop"), jump: !frozen && !tucked && input.is("jump"), jumpPressed: jump }, DT, env, T);
+    const to = aim && [aim.x - body.x, aim.z - body.z], far = to && hypot(...to) || 1; // crawling under something by itself
+    step(body, { x: still ? 0 : to ? to[0] / far : s * f - c * r, z: still ? 0 : to ? to[1] / far : c * f + s * r, f: to ? 1 : f, r, crouch: under() || low, crouchPressed: dive, dropPressed: let_go, sprint: !frozen && input.is("drop"), jump: !frozen && !tucked && input.is("jump"), jumpPressed: jump }, DT, env, T);
     heard.push(...body.events); jump = let_go = dive = false;
-    const at = watch.tick(body, world, env, !frozen && (f || r || input.is("jump")), !tucked && !helping && carry !== "boat", T);
+    const at = watch.tick(body, world, env, !frozen && (f || r || input.is("jump")), !tucked && !helping && carry !== "boat" && !behind(), T);
     if (at) { setFree(at); toast("You were stuck, so you were moved to open ground close by", 4); break; }
   }
   if (jump) input.hits.add("jump"); // a press that lands between fixed steps must not be lost
   if (let_go) input.hits.add("drop"); if (dive) diveT = 1;
-  if (leapt && !jump) { if (from === "glide") no("jump", "The leaf is already open. {drop} closes it."); else if (from === "air" && body.tired) no("jump", "Too tired to open the leaf. Land and rest until the bar fills."); else if (from === "ground" && body.mode === "ground" && !headroom(col, body.x, body.y, body.z)) no("jump", "No room to jump here. Crawl out first."); }
+  if (leapt && !jump) { if (from === "glide") no("jump", "The leaf is already open. {drop} closes it."); else if (from === "air" && body.tired) no("jump", "Too tired to open the leaf. Land and rest until the bar fills."); else if (from === "ground" && body.mode === "ground" && !headroom(col, body.x, body.y, body.z, body.frame)) no("jump", "No room to jump here. Crawl out first."); }
   if (dropped && !let_go && from === "ground" && !f && !r) no("drop", "There is nothing to let go of. {drop} lets go of ropes and walls and closes the leaf. Hold it while walking to run at once.");
   for (const e of new Set(heard)) {
     if (e === "land") (body.impact > 13 && input.rumble(clamp(body.impact / 40, 0, 0.8), 0.2, 130), dip = clamp(body.impact * 0.014, 0, 0.3)), sound.play("land", null, clamp(body.impact / 22, 0.1, 1)), stage.puff(body, Math.round(clamp(body.impact, 3, 16)), { size: 0.26 + body.impact * 0.012 });
     else if (e === "ashore") { if (carry === "boat" && now > ashoreT) (ashoreT = now + 0.6), act_({ type: "drop" }); }
-    else sound.play(e === "zip" ? "grab" : e === "bump" ? "set" : e);
+    else if (e !== "slick") sound.play(e === "zip" ? "grab" : e === "bump" ? "set" : e);
     if (e === "splash") stage.puff({ ...body, y: world.water(body.x, body.z) }, 22, { color: 0xd8f4ff, up: 3.4, out: 1.7, size: 0.2, fall: 1.1, fade: 0.8 });
     if (e === "bounce" || e === "jump" || e === "slide") stage.puff(body, e === "jump" ? 4 : 10, { size: 0.24 });
   }
   if (body.y < -40) spawnAt(world.spawns[0]);
 }
 let ashoreT = 0, diveT = 0;
+// Where to lie: as far along it as I already am
+function lieUnder(q) { const c = Math.cos(q.yaw), s = Math.sin(q.yaw), u = clamp((body.x - q.x) * c - (body.z - q.z) * s, 0.5 - q.hx, q.hx - 0.5); return { x: q.x + c * u, z: q.z - s * u }; }
+// The wardrobe I am shut in, if any
+const shutIn = () => { const q = locked() && closet(body, items.values()); return q && !q.open ? q : null; };
+const firmly = (p) => body.mode === "ground" && !waitingFor(p);
+// The plinth I am being a statue on, if any
+const posing = () => (locked() && mineNow.statue != null && world.statues[mineNow.statue]) || null;
 const waitingFor = (p) => p.role === "seeker" && room.phase === "hide";
 const mayHide = (p) => p && ["lobby", "results", "hide", "seek"].includes(room.phase) && !["seeker", "found", "hunter"].includes(p.role);
 // Down low, and up again. Everybody can crouch. Those who may hide are hidden once they keep still.
 function hideNow(p) {
   const m = body.mode;
-  if (tucked || (low && !carry)) return headroom(col, body.x, body.y, body.z) || m === "climb" || carry ? { say: m === "climb" ? "Climb on" : carry ? "Come out" : "Stand up", up: true } : { no: "The roof is too low to stand up here. Crawl out first.", say: "" };
+  if (tucked || (low && !carry)) return headroom(col, body.x, body.y, body.z, body.frame) || m === "climb" || carry ? { say: m === "climb" ? "Climb on" : carry ? "Come out" : shutIn() ? "Step out" : posing() ? "Step down" : "Stand up", up: true } : { no: "The roof is too low to stand up here. Crawl out first.", say: "" };
   if (carry === "boat") return { no: "There is nowhere to hide in a boat. Step out first with {act}." };
   if (carry) return !shelter(carry) ? { no: `You cannot hide under a ${carry}. Put it down with {use} first.` } : !mayHide(p) ? { no: "Only hiders can hide under things. Put it down with {use}." } : m !== "ground" ? { no: "Stand on firm ground first." } : { say: "Hide under it", send: { type: "tuck" } };
   if (m === "swim") return mayHide(p) && world.lilies.some((q) => hypot(q.x - body.x, q.z - body.z) < q.r) && world.water(body.x, body.z) - world.height(body.x, body.z) > 1.1 ? { say: "Duck under the lily pads", send: { type: "tuck" } } : { no: mayHide(p) ? "You can only hide in water under lily pads." : "You cannot crouch while swimming.", at: closest(world.lilies, 60) };
   if (m === "climb") return mayHide(p) ? { say: "Cling here", send: { type: "tuck" } } : { no: "You cannot crouch on a wall. {drop} lets go." };
   if (m !== "ground" && m !== "slide") return { no: m === "zip" ? "You cannot hide on a rope. {drop} lets go." : "Land first." };
+  const plinth = m === "ground" && mayHide(p) && vacant(world, body); if (plinth) return { say: "Stand as a statue", send: { type: "pose", id: plinth.id } };
   return { say: !mayHide(p) ? "Crouch" : leafy() ? "Hide in here" : "Hide", low: true };
 }
 const putDown = () => ({ say: carry === "ladder" && leaning(world.col, body) ? "Lean it here" : "Set it down", send: { type: "drop" } }), OVER = { ladder: 0.5, boat: 1.1 };
@@ -546,11 +615,15 @@ function actionNow(p) {
   if (helping) return null;
   const pal = !carry && firm && room.phase === "seek" && p.role === "seeker" && friends.near(body, HELP); if (pal) return { say: FRIENDS[pal.kind].say, send: { type: "help", id: pal.id }, at: { x: pal.x, y: pal.y + (pal.m?.tag ?? 0.8), z: pal.z } };
   if (carry) return hide.send ? { say: hide.say, send: hide.send } : firm ? putDown() : null; // under it if you may, or else down
+  const box = firm && before(body, items.values()); if (box && !(box.open && !mayHide(p))) { const at = { ...doorway(box), y: box.y + 1.6 }; if (mayHide(p)) return { say: "Hide in the wardrobe", send: { type: "stepin", id: box.id }, at }; if (!pulling) return { say: "Open the wardrobe", send: { type: "door", id: box.id }, at }; }
+  const rock = firm && !rolling && [...items.values()].find((q) => q.kind === "roller" && Math.abs(q.x - body.x) < 6 && (inHollow(q, body) || (q.t > 0.5 && beside(q, body).gap < 0.9 && Math.abs(beside(q, body).up) < 1.2))); if (rock && (rock.t > 0.5 || (inHollow(rock, body) && mayHide(p)))) return { say: rock.t > 0.5 ? "Roll the stone aside" : "Roll the stone across", roll: { q: rock, dir: rock.t > 0.5 ? -1 : 1 }, at: { x: rock.x, y: rock.y + 1.75, z: rock.z } };
+  const plinth = firm && mayHide(p) && vacant(world, body); if (plinth) return { say: "Stand as a statue", send: { type: "pose", id: plinth.id }, at: { x: plinth.x, y: plinth.y + 1.1, z: plinth.z } };
+  const over = firm && !low && beneath(world, body, 1.15); if (over && (mayHide(p) || (over.cloth && room.phase === "seek"))) return { say: mayHide(p) ? `Crawl under the ${over.say}` : `Look under the ${over.say}`, low: true, under: mayHide(p) && over, at: { x: over.x, y: over.y + over.top + 0.55, z: over.z } };
   const q = firm ? within(body, items.values()) : body.mode === "swim" ? within(body, items.values(), "boat") : null;
   if (q) return { say: q.kind === "boat" ? "Take the oars" : q.kind === "ladder" ? "Take the ladder" : `Pick up the ${q.kind}`, send: { type: "lift" }, at: { x: q.x, y: q.y + (OVER[q.kind] ?? 1.2), z: q.z } };
   const fire = firm && idle() && world.hearths.find((h) => hypot(h.x - body.x, h.z - body.z) < 5 && Math.abs(h.y - body.y) < 2); if (fire) return emote === 1 ? null : { say: "Sit by the fire", emote: 1, at: { x: fire.x, y: fire.y + 1.6, z: fire.z } };
   if (body.mode === "swim" && hide.send) return { say: hide.say, send: hide.send };
-  const door = firm && shutting(body, items.values()); return door ? { say: "Shut the door", send: { type: "door", id: door.id, shut: true }, at: { x: door.x, y: door.y + 1.9, z: door.z } } : null;
+  const door = firm && shutting(body, items.values()); return door ? { say: door.kind === "slat" ? "Shut the wardrobe" : "Shut the door", send: { type: "door", id: door.id, shut: true }, at: { x: door.x, y: door.y + (door.kind === "slat" ? 1.6 : 1.9), z: door.z } } : null;
 }
 function whyAct(p) {
   if (tucked) return ["You are hiding. {hide} stands you up first."];
@@ -598,7 +671,7 @@ function actions() {
   if (pressed_ && !act) no("act", ...whyAct(p)); if (used_ && !use) no("use", whyUse(p));
   if (use?.lunge) { if (now < lungeT || body.mode === "climb" || body.mode === "zip") return; lungeT = now + 1.6; const a = camYaw; body.vx += Math.sin(a) * 6.5; body.vz += Math.cos(a) * 6.5; if (body.mode === "ground") body.vy = 2.5; body.yaw = a; sound.play("vault"); }
   if (act?.send?.shut) (doorWas = items.get(act.send.id)), (doorT = now + 1);
-  for (const a of [act, use]) if (a?.up) getUp(); else if (a?.emote) (emote = a.emote), (emoteT = now + (emote === 2 ? 2.4 : 1e9)); else if (a) act_(a.send);
+  for (const a of [act, use]) if (a?.up) getUp(); else if (a?.low) { low = true; emote = 0; sound.play("crouch"); if (a.under) aim = { ...lieUnder(a.under), till: now + 1.6 }; } else if (a?.roll) { if (a.roll.dir > 0 && bumps({ ...a.roll.q, ...rolled({ ...a.roll.q, t: 1 }) }, body)) hint("Step further in first, out of the way of the stone.", null, 2.5); else (rolling = { ...a.roll, till: now + 5 }), (low = false); } else if (a?.emote) (emote = a.emote), (emoteT = now + (emote === 2 ? 2.4 : 1e9)); else if (a) act_(a.send);
 }
 // ---- The wisp: a small light that travels with you. For a seeker it warms near hiders. ---------------------
 const wisp = { heat: 0, trend: 0, pulse: 0, way: null, led: 0, at: new THREE.Vector3(), s: new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })), c: new THREE.Color() };
@@ -628,22 +701,23 @@ function remotes(dt) {
   const a = snaps[i], b = snaps[Math.min(i + 1, snaps.length - 1)], k = b.t > a.t ? clamp((playT - a.t) / (b.t - a.t), 0, 1) : 1, mineIs = role(), shown = new Set();
   for (const q of b.p) {
     const info = room.players.find((p) => p.id === q.id); if (!info) continue;
-    const o = avatar(info), s = lerpBody(a.p.find((p) => p.id === q.id) || q, q, k), v = hypot(q.vx || 0, q.vz || 0);
+    const o = avatar(info); if (!o) continue; const s = lerpBody(a.p.find((p) => p.id === q.id) || q, q, k), v = hypot(q.vx || 0, q.vz || 0);
     shown.add(q.id); o.at = s; s.locked = q.l; s.carry = !!q.c && q.c !== "boat";
     if (info.role === "it") s.reach = reaching(s, [body, ...b.p.filter((p) => p.id !== q.id)]);
-    o.rabbit.root.visible = !q.d || v > 0.4; // under a box you see nothing but the box, until it moves
-    hold(o, q.d || q.c || null, s, !!q.d, dt); o.rabbit.wear(info.look, hat); o.rabbit.update(s, dt, col);
+    o.shown = (!q.d || v > 0.4) && !q.st; o.rabbit.root.visible = o.shown && stage.sees(s); o.rabbit.mesh.castShadow = hypot(s.x - body.x, s.z - body.z) < 60; // under a box you see nothing but the box, until it moves
+    hold(o, q.d || q.c || null, s, !!q.d, dt); o.rabbit.wear(info.look, hat); o.rabbit.update(s, dt, col); o.tag.position.y = o.rabbit.top + 0.3;
     // Never label a hider for the person looking for them.
-    o.tag.visible = !playing() || info.role === "seeker" || mineIs === "hider" || room.phase === "tag";
+    o.tag.visible = !playing() || room.phase === "honey" || info.role === "seeker" || mineIs === "hider" || room.phase === "tag";
     if (o.rabbit.steps !== o.steps) (o.steps = o.rabbit.steps), s.h > 1 && sound.play(s.mode === "zip" ? "rope" : s.mode === "row" ? "oar" : "step", s, clamp(v / 8, 0.2, 1));
   }
-  for (const [id, o] of others) if (!shown.has(id)) (o.rabbit.root.visible = false), (o.at = null), hold(o, null, { x: 0, y: 0, z: 0, yaw: 0 }, false, dt);
+  for (const [id, o] of others) if (!shown.has(id)) (o.rabbit.root.visible = o.shown = false), (o.at = null), hold(o, null, { x: 0, y: 0, z: 0, yaw: 0 }, false, dt);
 }
 // A camera that keeps you in sight. In the open it slides along walls like any other. Where there is no
 // room for it, it stays back and the renderer opens a window through what is between (see CUT in view.js).
 function camera(dt, view, look) {
   if (Math.abs(look[0]) + Math.abs(look[1]) > 0.0005) lastLook = now;
   camYaw = wrap(camYaw - look[0]); camPitch = clamp(camPitch + look[1], -0.75, 1.3);
+  const shut = shutIn(); if (shut) { [camYaw, camPitch] = peer(stage.cam, shut, view, camYaw, camPitch, dt); blocked = false; camDist = 1.2; return; }
   if (peek > 0.02 && peeking(view)) return;
   const speed = hypot(body.vx, body.vz), idle = now - lastLook, climbing = body.mode === "climb" && !tucked, gliding = body.mode === "glide";
   // Leave the mouse alone for a moment and the camera settles in behind you.
@@ -651,14 +725,14 @@ function camera(dt, view, look) {
   else if (idle > 1.3 && speed > 2 && !tucked && (input.f > 0.1 || Math.abs(input.r) > 0.5)) { const off = wrap(Math.atan2(body.vx, body.vz) - camYaw); if (Math.abs(off) < 2.3) camYaw += off * damp(1.1 * clamp((idle - 1.3) * 2, 0, 1), dt); }
   if (idle > 2 && speed > 2 && !tucked) camPitch += ((climbing ? 0.1 : gliding ? 0.34 : 0.2) - camPitch) * damp(0.6, dt);
   dip *= Math.exp(-9 * dt);
-  const low = view.h < 1, tx = view.x, ty = view.y + (low ? 0.6 : 1.1) - dip * 0.5, tz = view.z;
+  const big = who(me()?.kind ?? 0).size, low = view.h < 1, tx = view.x, ty = view.y + (low ? 0.6 : climbing ? 1.1 : 0.45 + 0.65 * big) - dip * 0.5, tz = view.z;
   if (hypot(pivot.x - tx, pivot.y - ty, pivot.z - tz) > 6) pivot.set(tx, ty, tz), trip.set(0, 0, 0), (camDist = 5);
   pivot.x += (tx - pivot.x) * damp(20, dt); pivot.z += (tz - pivot.z) * damp(20, dt); pivot.y += (ty - pivot.y) * damp(Math.abs(ty - pivot.y) > 1.2 ? 15 : 7.5, dt);
   trip.lerp(new THREE.Vector3(tucked ? 0 : body.vx * 0.07, 0, tucked ? 0 : body.vz * 0.07), damp(2.5, dt)); // look slightly ahead
   const eye = pivot.clone(); if (col.clear(pivot.x, pivot.y, pivot.z, pivot.x + trip.x * 1.4, pivot.y, pivot.z + trip.z * 1.4)) eye.add(trip);
   // Under a low roof, come in close and stay beneath it.
   const roof = col.ray(eye.x, eye.y, eye.z, 0, 1, 0, 3), snug = roof && roof.d < 2.1;
-  const want = (snug ? 2.7 : tucked ? 5 : low ? 3.4 : climbing ? 5 : gliding || body.mode === "row" ? 6 : 3.9) + clamp(speed - 5, 0, 8) * 0.15;
+  const want = (snug ? 2.7 : tucked ? 5 : low ? 3.4 : climbing ? 5 : gliding || body.mode === "row" ? 6 : 3.9) * (0.55 + 0.45 * big) + clamp(speed - 5, 0, 8) * 0.15;
   lid += ((snug ? Math.asin(clamp((roof.d - 0.26) / want, 0.02, 1)) : 1.4) - lid) * damp(9, dt);
   const pitch = Math.min(camPitch, Math.max(lid, 0.02)), cp = Math.cos(pitch), d = new THREE.Vector3(-Math.sin(camYaw) * cp, Math.sin(pitch), -Math.cos(camYaw) * cp), side = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw)), up = new THREE.Vector3().crossVectors(d, side);
   let room_ = want;
@@ -691,7 +765,7 @@ function peeking(view) {
 // What you would turn your head towards: other people first, then something glowing.
 function curious(s) {
   let best = 8, yaw = camYaw; const look = (q, k) => { const d = hypot(q.x - s.x, q.y - s.y, q.z - s.z) * k, a = Math.atan2(q.x - s.x, q.z - s.z); if (d < best && d > 0.4 && Math.abs(wrap(a - s.yaw)) < 1.5) (best = d), (yaw = a); };
-  for (const o of others.values()) if (o.at && o.rabbit.root.visible) look(o.at, 0.6);
+  for (const o of others.values()) if (o.at && o.shown) look(o.at, 0.6);
   world.charms.forEach((q, i) => taken[i] !== "1" && Math.abs(q.x - s.x) < 8 && look(q, 1)); return yaw;
 }
 function fly(dt) { flights = flights.filter((f) => { f.t += dt; const k = Math.min(1, f.t / f.T), at = (a) => f.from[a] + (f.to[a] - f.from[a]) * k; f.q.position.set(at("x"), at("y") + 10 * f.t * Math.max(0, f.T - f.t), at("z")); f.q.rotation.x = f.t * 14; if (k < 1) return true; f.q.removeFromParent(); return false; }); }
@@ -716,13 +790,13 @@ function frame(t) {
     if (input.thumb && !menuOpen && !mapOpen) { $("stick").hidden = false; $("stick").style.transform = `translate(${input.thumb.x}px, ${input.thumb.y}px)`; $("stick").firstChild.style.transform = `translate(${input.thumb.dx}px, ${input.thumb.dy}px)`; } else $("stick").hidden = true;
     if (!link) return;
     if ((sendIn -= dt) <= 0) (sendIn = 0.05), pushState();
-    const s = lerpBody(prev, body, acc / DT); s.locked = locked(); s.carry = !!carry && carry !== "boat" && !tucked; s.pk = peek > 0.3; s.e = emote;
+    const s = lerpBody(prev, body, acc / DT); s.locked = locked(); s.carry = (!!carry && carry !== "boat" && !tucked) || mineNow.honey; s.pk = peek > 0.3; s.e = emote;
     remotes(dt); camera(dt, s, mapOpen || menuOpen ? [0, 0] : look); flyWisp(dt, s);
-    const seen = [...others.values()].filter((o) => o.at && o.rabbit.root.visible), out = peek > 0.25; s.vx = body.vx; s.vz = body.vz;
+    const seen = [...others.values()].filter((o) => o.at && o.shown), out = peek > 0.25; s.vx = body.vx; s.vz = body.vz;
     if (role() === "it") s.reach = reaching(s, seen.map((o) => o.at));
-    hold(self, carry, s, tucked, dt); if (self.prop) self.prop.visible = !out;
-    mine.root.visible = !out && (!under() || hypot(body.vx, body.vz) > 0.4); mine.update(s, dt, col, tucked ? null : curious(s));
-    drawItems(dt); fly(dt); lights(dt, s);
+    hold(self, mineNow.honey ? "honey" : carry, s, tucked, dt); honey.tick(dt, sound.play); if (self.prop) self.prop.visible = !out;
+    mine.root.visible = !out && !shutIn() && !posing() && (!under() || hypot(body.vx, body.vz) > 0.4); mine.nap = true; mine.update(s, dt, col, tucked ? null : curious(s));
+    drawItems(dt); statues.tick(world, body, [...(posing() ? [[myId, me().kind, posing()]] : []), ...[...others].filter(([, o]) => o.at?.st).map(([id, o]) => [id, o.rabbit.kind, world.statues[o.at.st - 1]])].filter(([id]) => !(out && id === myId)), now, dt); cloths.tick(world, body, dt, peek > 0.3 ? camYaw : null, () => sound.play("cloth", null, 1)); fly(dt); lights(dt, s);
     if (mine.steps !== mySteps) {
       mySteps = mine.steps; if (body.h > 1) sound.play(body.mode === "zip" ? "rope" : body.mode === "row" ? "oar" : "step", null, clamp(hypot(body.vx, body.vz) / 10, 0.1, 0.8));
       if (body.mode === "ground") { stage.puff(body, body.runT > 0.8 ? 3 : 1, { size: 0.16, out: 0.5, up: 0.4, fade: 0.25 }); if (!tucked && role() !== "seeker" && Math.abs(body.y - world.height(body.x, body.z)) < 0.3 && (body.y < 3 || body.y > (world.sky ? 134 : 104))) stage.print(body.x, body.y, body.z, Math.atan2(body.vx, body.vz)); }
@@ -732,7 +806,7 @@ function frame(t) {
     hud(dt); placeTags(); drawMini(dt); if (mapOpen) drawMap(); lessons?.tick(dt); sound.ears(stage.cam); voices();
     friends.tick(dt, stage.cam.position, (n, at, far) => sound.play(n, at, 1, far), (...a) => stage.puff(...a));
     stage.draw(s, now, real, { blocked, bodies: [body, ...(shakes = shakes.filter((q) => q.till > now)), ...seen.map((o) => o.at)].slice(0, 4) });
-    if (photoIn > 0 && !blocked && !menuOpen && !mapOpen && (photoIn -= dt) <= 0) remember(stage.photo());
+    if (photoIn > 0 && stage.drew && !blocked && !menuOpen && !mapOpen && (photoIn -= dt) <= 0) remember(stage.photo());
   } else if (!link) title(dt, real);
   else stage.draw({ x: body.x, y: body.y, z: body.z, h: 1.25 }, now, real);
   for (let i = marks.length - 1; i >= 0; i--) { const m = marks[i], k = (m.t += dt) / m.time, d = m.s.position.distanceTo(stage.cam.position); m.s.scale.setScalar(d * (0.05 + ((m.t * 1.2) % 1) * 0.09)); m.s.material.opacity = (1 - k) * (1 - ((m.t * 1.2) % 1)); if (k >= 1) (m.s.removeFromParent(), marks.splice(i, 1)); }
@@ -743,10 +817,10 @@ function voices() { if (now < voiceT) return; voiceT = now + 0.4; let wet = 0; f
 function title(dt, real) {
   if (!mine) dress();
   const s = title.at?.w === world ? title.at : (title.at = stand()), a = s.yaw + Math.sin(now * 0.09) * 0.12, wide = innerWidth > 760;
-  mine.root.visible = true; mine.update({ ...s, mode: "ground", h: 1.25, vx: 0, vy: 0, vz: 0, yaw: s.yaw + 0.45 }, dt, world.col, s.yaw + Math.sin(now * 0.4) * 0.3);
+  mine.root.visible = true; mine.nap = false; mine.update({ ...s, mode: "ground", h: 1.25, vx: 0, vy: 0, vz: 0, yaw: s.yaw + 0.45 }, dt, world.col, s.yaw + Math.sin(now * 0.4) * 0.3);
   const c = stage.cam, x = s.x + Math.sin(a) * 4.1, z = s.z + Math.cos(a) * 4.1; c.position.set(x, Math.max(world.height(x, z) + 0.5, s.y + 1.35), z); if (c.fov !== 50) (c.fov = 50), c.updateProjectionMatrix();
   const k = wide ? 0.14 : 0; c.lookAt(s.x - Math.cos(a) * k, s.y + 1.15, s.z + Math.sin(a) * k); wisp.s.visible = hunt.visible = fence.visible = denWall.visible = beam.visible = false;
-  stage.draw(s, now, real);
+  stage.draw(s, now, real); rehearse();
 }
 // Somewhere open with a long view of the mountains behind.
 function stand() {
@@ -771,8 +845,8 @@ async function enter(kind) {
   sound.wake(); input.lock(); $("error").textContent = kind === "host" || kind === "join" ? "Connecting…" : ""; buttons.forEach((b) => (b.disabled = true));
   try {
     if (kind === "daily") await loadWorld(today()); if (kind === "learn") await loadWorld("Thistle");
-    const opts = { seed: world.seed, world, grow, look: stats().hat, kind: stats().kind, daily: kind === "daily" };
-    if (kind === "join") { const code = $("code").value.trim(); if (code.length !== 5) throw new Error("Room codes have five letters or numbers."); link = await net.join(code, name, opts, onMessage, () => leave("The host left, so the room closed."), (t) => ($("error").textContent = t)); }
+    const opts = { seed: world.seed, world, grow, look: stats().hat, kind: stats().kind, daily: kind === "daily", now: () => ({ seed: world.seed, world, at: { x: body.x, y: body.y, z: body.z, yaw: body.yaw } }) };
+    if (kind === "join") { const code = $("code").value.trim(); if (code.length !== 5) throw new Error("Room codes have five letters or numbers."); link = await net.join(code, name, opts, onMessage, () => leave("You lost the connection to the room. If your friends are still playing, join again with the code."), (t) => ($("error").textContent = t)); }
     else link = kind === "host" ? await net.host(name, opts, onMessage) : net.solo(name, opts, onMessage);
     $("title").hidden = true; $("play").hidden = false; $("error").textContent = ""; input.active = true; if (kind !== "join") remember(); refresh();
     awake(true);
@@ -788,10 +862,14 @@ let lock_ = null; async function awake(on) { try { if (!on) return void (lock_?.
 document.addEventListener("visibilitychange", () => !document.hidden && link && awake(true));
 function leave(why = "") {
   low = false; checking++; near_ = null; $("hint").hidden = true; awake(false);
-  closeMap(); link?.close(); link = room = myId = lessons = null; menuOpen = tucked = busy = false; waiting = []; carry = null; peek = 0; rumours = []; birds = []; pin = null; night(); emote = 0; rested = 0; home = null; mineNow = { charms: {}, slips: 0, slip: 0, frost: 0, acorns: 0, den: null };
-  layout([]); friends.clear(); helping = null; replay.clear(); for (const o of others.values()) drop(o); others.clear(); snaps.length = 0; self.prop?.removeFromParent(); Object.assign(self, { prop: null, kind: null }); mine?.dispose(); mine = null;
-  for (let i = 0; i < world.charms.length; i++) stage.world.userData.charm(i, true); taken = "";
+  link?.close(); link = myId = null; clear(); rested = 0;
   input.active = false; document.exitPointerLock?.(); $("menu").hidden = $("play").hidden = $("lesson").hidden = $("loading").hidden = true; $("title").hidden = false; $("error").textContent = why; wardrobe();
+}
+// Forget the round and everybody in it
+function clear() {
+  closeMap(); room = lessons = null; menuOpen = tucked = busy = false; waiting = []; carry = null; peek = 0; rumours = []; birds = []; pin = null; night(); honey.set(null); emote = 0; home = null; mineNow = { charms: {}, slips: 0, slip: 0, frost: 0, acorns: 0, den: null };
+  layout([]); friends.clear(); helping = pulling = rolling = pushed = null; statues.clear(); replay.clear(); for (const o of others.values()) drop(o); others.clear(); snaps.length = 0; self.prop?.removeFromParent(); Object.assign(self, { prop: null, kind: null }); mine?.dispose(); mine = null;
+  for (let i = 0; i < world.charms.length; i++) stage.world.userData.charm(i, true); taken = "";
 }
 for (const k of ["host", "solo", "learn", "daily"]) $(k).onclick = () => enter(k);
 $("title").querySelector("form").onsubmit = (e) => (e.preventDefault(), enter("join"));
@@ -845,6 +923,6 @@ addEventListener("keydown", (e) => { if (e.code !== "Escape") return; if (!link)
 if (params.has("daily")) ($("daily").className = "go"), ($("host").className = "");
 wardrobe();
 // A link can name an island, but only for the first visit: refresh, and a new one grows
-loadWorld(params.has("daily") ? today() : params.get("seed")?.slice(0, 24) || newSeed(Math.random, !visited().length || aged(navigator.userAgent) ? "isle" : undefined)).then(() => { $("title").hidden = false; if (params.has("seed")) $("title").querySelector(".sub").textContent = params.has("v") && +params.get("v") !== VERSION ? "This link is from an older version of the game, so the island has changed since." : `Somebody wants to show you ${world.seed}. Go and get lost in it.`; if (params.has("seed") || params.has("daily")) history.replaceState(null, "", location.pathname + (params.has("room") ? `?room=${params.get("room")}` : "")); });
+loadWorld(params.has("daily") ? today() : params.get("seed")?.slice(0, 24) || newSeed(Math.random, !visited().length || aged(navigator.userAgent) ? "isle" : undefined)).then(() => { $("title").hidden = false; if (params.has("seed")) $("title").querySelector(".sub").textContent = params.has("v") && +params.get("v") !== VERSION ? "This link is from an older version of the game, so the island has changed since." : `Somebody wants to show you ${world.seed}. Go and get lost in it.`; if (params.has("seed") || params.has("daily")) history.replaceState(null, "", location.pathname + (params.has("room") ? `?room=${params.get("room")}` : "")); }).catch((e) => { sorry("The world would not grow", "Something went wrong while making it. Load the page again for another one."); throw e; });
 requestAnimationFrame(frame);
-window.game = { get mine() { return mine; }, get body() { return body; }, get world() { return world; }, get room() { return room; }, get link() { return link; }, get others() { return others; }, get snaps() { return snaps; }, get now() { return mineNow; }, get tucked() { return tucked; }, get carry() { return carry; }, get items() { return items; }, get friends() { return friends; }, get helping() { return helping; }, get col() { return col; }, get lessons() { return lessons; }, get rumours() { return rumours; }, get wisp() { return wisp; }, get busy() { return busy; }, get sky() { return sky; }, get fires() { return fires; }, get low() { return low; }, get area() { return near_; }, get emote() { return emote; }, get home() { return home; }, input, stage, look: (y, p) => ((camYaw = y), (camPitch = p), (lastLook = now)), warp: (s) => spawnAt(s), get cam() { return { camYaw, camDist, camPitch, blocked }; } };
+window.game = { get mine() { return mine; }, get honey() { return honey; }, get body() { return body; }, get world() { return world; }, get room() { return room; }, get link() { return link; }, get others() { return others; }, get snaps() { return snaps; }, get now() { return mineNow; }, get tucked() { return tucked; }, get carry() { return carry; }, get items() { return items; }, get friends() { return friends; }, get helping() { return helping; }, get col() { return col; }, get lessons() { return lessons; }, get rumours() { return rumours; }, get wisp() { return wisp; }, get busy() { return busy; }, get sky() { return sky; }, get fires() { return fires; }, get low() { return low; }, get area() { return near_; }, get emote() { return emote; }, get home() { return home; }, input, stage, look: (y, p) => ((camYaw = y), (camPitch = p), (lastLook = now)), warp: (s) => spawnAt(s), get cam() { return { camYaw, camDist, camPitch, blocked }; } };

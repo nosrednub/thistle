@@ -15,6 +15,7 @@ import { Rock, Glow, reach, gallery, dome, tube, WIDE } from "./carve.js";
 import { limb, egg, MAT } from "./sculpt.js";
 import { stream, Noise, clamp, mix, smooth } from "./num.js";
 import { settleIn } from "./deeplife.js";
+import { each } from "./pieces.js";
 const { sqrt, abs, max, min, floor, ceil, hypot } = Math, cos = (a) => Math.fround(Math.cos(a)), sin = (a) => Math.fround(Math.sin(a)), TAU = Math.fround(Math.PI * 2);
 const far = (a, b) => sqrt((a.x - b.x) ** 2 + (a.z - b.z) ** 2), cell = (x, z) => clamp(floor((z + HALF) / S + 0.5), 0, N - 1) * N + clamp(floor((x + HALF) / S + 0.5), 0, N - 1);
 
@@ -118,7 +119,7 @@ function plan(r, lay) {
 }
 
 // ---- Growing it --------------------------------------------------------------------------------
-export function* growDeep(seed) {
+export function* growDeep(seed, crew = null) {
   const r = stream(seed, "deep"), n = new Noise(seed, "deep hills"), lay = r.pick(LAYS), mood = r.pick(MOODS), sl = hypot(...mood.sun), sun = mood.sun.map((v) => v / sl); let p = null;
   for (let t = 0; t < 60 && !p; t++) { p = plan(r, lay); if (t % 4 === 3) yield 0.02; }
   if (!p) throw new Error("No room for caves in " + seed);
@@ -221,9 +222,9 @@ export function* growDeep(seed) {
     const warm = band * 0.1 + stain * 0.07; return [a * k * (1 + warm), b * k, c * k * (1 - warm + drip * 0.1), damp ? MAT.rock : MAT.rock + 128];
   };
   const list = new Map(); for (const v of rock.air) { const f = (q) => floor(q / WIDE); for (let i = f(v.x - v.r - 1); i <= f(v.x + v.r + 1); i++) for (let j = f(v.y - v.r - 1); j <= f(v.y + v.r + 1); j++) for (let k = f(v.z - v.r - 1); k <= f(v.z + v.r + 1); k++) list.set(i + "," + j + "," + k, [i, j, k]); }
-  const cubes = []; let done = 0; for (const [i, j, k] of [...list.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2])) {
-    const c = [i, j, k].map((v) => (v + 0.5) * WIDE), sky = openings.some((o) => hypot(o.x - c[0], o.z - c[2]) < o.r + 12 + WIDE * 0.72) || c[1] + WIDE / 2 > top(c[0], c[2]) - 4, q = rock.cube(i, j, k, paint, sky); if (q) (col.add(q.shape, q.x, q.y, q.z), cubes.push(q)); if (++done % 24 === 0) yield 0.35 + 0.3 * (done / list.size);
-  }
+  const at3 = [...list.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]), cubes = (yield* each(crew, "cube", at3.length, (n) => {
+    const [i, j, k] = at3[n], c = [i, j, k].map((v) => (v + 0.5) * WIDE), sky = openings.some((o) => hypot(o.x - c[0], o.z - c[2]) < o.r + 12 + WIDE * 0.72) || c[1] + WIDE / 2 > top(c[0], c[2]) - 4; return rock.cube(i, j, k, paint, sky);
+  }, 0.35, 0.65)).filter(Boolean); for (const q of cubes) col.add(q.shape, q.x, q.y, q.z);
   // ---- Turf over the caves: one sheet, in pieces, with holes where the rock comes through
   const crust = [], T = 16, hole = (k) => E[k] < 2.4; for (let b = 0; b < N - 1; b += T) for (let a = 0; a < N - 1; a += T) {
     let any = false; for (let j = b; j <= b + T && !any; j++) for (let i = a; i <= a + T; i++) if (under[j * N + i]) { any = true; break; } if (!any) continue;
@@ -236,7 +237,7 @@ export function* growDeep(seed) {
   const w = { seed, mood, h, wet, path, biome, grass, col, limit: 480, deep: { halls, ways, mouths, shafts, upper, pools, lay, sun, L, under, E, cubes, crust, openings, worms: [] } };
   // For the tests: how far inside the rock a point is (below nought) under the mountain's skin
   w.deep.air = air;
-  return yield* settleIn(w, { seed, r, n, rock, air, roofOver, roadNear, lakes, spots, outside: OUTSIDE, top, G });
+  return yield* settleIn(w, { seed, r, n, rock, air, roofOver, roadNear, lakes, spots, outside: OUTSIDE, top, G, crew });
 }
 function* scaled(g, a, b) { for (const v of g) yield mix(a, b, (v - 0.36) / 0.2); }
 

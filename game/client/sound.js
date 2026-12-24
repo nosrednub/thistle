@@ -11,6 +11,8 @@ export function wake() {
   const d = noise.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
 }
+// A phone call or a locked screen stops the sound, and only a touch or a key may start it again
+for (const e of ["pointerup", "keydown", "visibilitychange"]) globalThis.document?.addEventListener(e, () => ctx && ctx.state !== "running" && !document.hidden && ctx.resume().catch(() => {}));
 export const volume = (v) => ((localStorage.volume = v), out && (out.gain.value = v));
 export function ears(cam) {
   if (!ctx) return;
@@ -72,9 +74,13 @@ const kit = {
   song: (d) => { let t = 0; for (let i = 0; i < 7; i++) { const f = 2300 + Math.random() * 1900; tone(d, f, f * (0.75 + Math.random() * 0.5), 0.05, 0.08 + Math.random() * 0.09, "sine", t); t += 0.1 + Math.random() * 0.12; } },
   chatter: (d) => { for (let i = 0; i < 6; i++) (tone(d, 1500 - i * 40, 900, 0.045, 0.045, "triangle", i * 0.1), hush(d, 2500, 0.04, 0.03, 1.5, "bandpass", i * 0.1)); }, scrabble: (d) => { for (let i = 0; i < 5; i++) hush(d, 1500 + Math.random() * 900, 0.06, 0.05, 0.7, "bandpass", i * 0.09); }, chime: (d) => [2100, 2800].forEach((f, i) => tone(d, f, f, 0.022, 0.5, "sine", i * 0.16)),
   creak: (d) => { for (let i = 0; i < 9; i++) tone(d, 190 + i * 16 + Math.random() * 40, 160 + i * 14, 0.05 + 0.02 * Math.random(), 0.05, "sawtooth", i * 0.045 + Math.random() * 0.012); hush(d, 700, 0.08, 0.4, 0.6); },
-  shut: (d) => (hush(d, 210, 0.5, 0.14), tone(d, 105, 60, 0.3, 0.13), hush(d, 2100, 0.1, 0.03, 2, "bandpass", 0.05)), oar: (d, k = 1) => (hush(d, 620, 0.1 + 0.1 * k, 0.34, 0.5), hush(d, 1500, 0.05, 0.2, 0.7, "bandpass", 0.12)),
+  shut: (d) => (hush(d, 210, 0.5, 0.14), tone(d, 105, 60, 0.3, 0.13), hush(d, 2100, 0.1, 0.03, 2, "bandpass", 0.05)), unlatch: (d) => (hush(d, 1900, 0.06, 0.03, 2, "bandpass"), tone(d, 210, 170, 0.03, 0.16, "triangle", 0.05)), latch: (d) => (hush(d, 260, 0.16, 0.08), hush(d, 1900, 0.05, 0.02, 2, "bandpass", 0.06)),
+  cloth: (d) => (hush(d, 1500, 0.045, 0.22, 0.5), hush(d, 700, 0.03, 0.16, 0.6, "lowpass", 0.1)),
+  grind: (d) => (hush(d, 260 + Math.random() * 60, 0.05, 0.4, 0.8, "lowpass"), hush(d, 780, 0.012, 0.3, 1.2, "bandpass", 0.05)),
+  rattle: (d) => [0, 0.09, 0.17, 0.29].forEach((t) => (hush(d, 900 + Math.random() * 300, 0.09, 0.035, 1.4, "bandpass", t), tone(d, 150, 110, 0.05, 0.04, "triangle", t))), oar: (d, k = 1) => (hush(d, 620, 0.1 + 0.1 * k, 0.34, 0.5), hush(d, 1500, 0.05, 0.2, 0.7, "bandpass", 0.12)),
   bubbles: (d) => [0, 0.13, 0.22, 0.4].forEach((t, i) => tone(d, 420 + i * 90, 900 + i * 120, 0.1, 0.07, "sine", t)), star: (d) => [784, 1175, 1568].forEach((f, i) => tone(d, f, f, 0.13, 0.4, "sine", i * 0.06)),
   rustle: (d) => hush(d, 3200 + Math.random() * 1400, 0.09, 0.16, 0.5),
+  snore: (d) => { for (let i = 0; i < 9; i++) hush(d, 150 + i * 9, 0.05 + 0.012 * i, 0.09, 1.6, "bandpass", i * 0.085); hush(d, 420, 0.05, 1, 0.5, "bandpass", 1.35); }, grunt: (d) => (tone(d, 120, 74, 0.2, 0.3, "sawtooth"), hush(d, 260, 0.16, 0.3, 0.8, "bandpass", 0.05)), yawn: (d) => (tone(d, 120, 190, 0.09, 0.5, "triangle"), tone(d, 190, 95, 0.1, 0.8, "triangle", 0.45), hush(d, 500, 0.06, 1.1, 0.6)),
   tick: (d) => tone(d, 880, 880, 0.07, 0.06), sense: (d) => tone(d, 220, 440, 0.14, 0.5),
 };
 // The place itself is quiet. Air is heard only when you rush through it, and water only close by.

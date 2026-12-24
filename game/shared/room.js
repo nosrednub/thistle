@@ -10,23 +10,29 @@
 // Star hunt: twelve stars come down around a campfire. Alone it is a race against your best time.
 // Sardines: one hides, everyone looks, and whoever finds them squeezes in too.
 //
+// Honey Hush: creep past a sleeping bear and carry off its honey. See honey.js.
+//
 // Rounds follow on from each other wherever people happen to be. Nobody is moved unless they
 // are far from the campfire everybody is meeting at.
 import { makeWorld, newSeed, stream, fingerprint } from "./world.js";
 import { starfield } from "./extras.js";
-import { who } from "./cast.js";
+import { under, vacant } from "./hideouts.js";
+import { who, height } from "./cast.js";
+import * as hush from "./honey.js";
 import { FRIENDS, HELP, friendsFor, thank, lead } from "./friends.js";
-import { within, lodge, shelter, leaning, lying, doorway, at as beside, facing, grips, DRAUGHT } from "./things.js";
+import { within, lodge, shelter, leaning, lying, doorway, at as beside, facing, grips, hung, wardrobe, within_ as shutIn, before, niche, DRAUGHT, HEAVE, rolled, span, handy, bumps } from "./things.js";
 
 // Which rules this is. Islands have a VERSION of their own, so a change here never alters one.
-export const RULES = 11, NEAR = 150, GONE = 60;
+export const RULES = 13, NEAR = 150, GONE = 60;
 export const DEN = 12, SLIP = 60, FROST = 75, FIND_RANGE = 1.8, TAG_RANGE = 1.6, ARM_RANGE = 3.4;
 export const HEAT = [420, 260, 160, 90, 45, 20]; // metres; closer than each is one step warmer
+// Holding a wardrobe shut from inside: how long somebody has to pull, and how often it rattles
+export const PULL = 3; const RATTLE = 0.75;
 const SEARCH = 0.8, SENSE = 3, CHEST = 0.7, PRINTS = 80, SIGHT = 190;
 // How much help seekers get: the first and last size of the search area in metres, how often it
 // shrinks, and how long the wisp rests after being asked. Alone you always get plenty.
 export const CLUES = { few: [330, 45, 40, 45], some: [190, 26, 30, 20], many: [120, 15, 25, 10] };
-export const MODES = { hide: 1, tag: 2, stars: 1, sardines: 3 };
+export const MODES = { hide: 1, tag: 2, stars: 1, honey: 1, sardines: 3 };
 export const DEFAULTS = { mode: "hide", hide: 120, seek: 0, tag: 240, even: false, clues: "some" };
 const STARS = 480, stand = (s) => ({ ...s, mode: "ground", h: 1.25 });
 export const CHARMS = { frost: ["Frost", "Ember"], echo: ["Echo", "Owl"], feather: ["Feather", "Gust"] };
@@ -35,9 +41,10 @@ export { within, lodge };
 
 export class Room {
   // grow(seed): a world, or a promise of one. daily: the same three critters for everyone.
-  constructor(send, { seed = "Amber", world, grow = makeWorld, rng = Math.random, daily = false } = {}) {
-    Object.assign(this, { send, rng, daily, grow, players: new Map(), phase: "lobby", time: 0, ends: Infinity, round: 0, snap: 0, slow: 0, host: null, ring: null, meet: null, stars: null, used: new Set() });
-    this.settings = { ...DEFAULTS, seed: String(seed) };
+  constructor(send, { seed = "Amber", world, grow = makeWorld, rng = Math.random, daily = false, before = null } = {}) {
+    Object.assign(this, { send, rng, daily, grow, players: new Map(), phase: "lobby", time: 0, ends: Infinity, round: 0, snap: 0, slow: 0, host: null, ring: null, meet: null, stars: null, honey: null, used: new Set() });
+    this.before = before; // the room this one carries on from, if its host has left: { settings, players }
+    this.settings = { ...DEFAULTS, ...before?.settings, seed: String(seed) };
     this.enter(world || makeWorld(this.settings.seed));
   }
   enter(world) { this.world = world; this.print = fingerprint(world); this.used.clear(); this.meet = world.hearths[0]; this.tidy(); }
@@ -53,6 +60,7 @@ export class Room {
     this.col = this.world.col.fork();
     this.items = this.world.items.map((q) => ({ ...q, by: null, moved: false }));
     for (const q of this.items) lodge(this.world, this.col, q);
+    this.slats = this.items.filter((q) => q.kind === "slat"); this.rocks = this.items.filter((q) => q.kind === "roller");
     this.clean();
     for (const p of this.players.values()) (p.item = null), (p.tucked = false);
   }
@@ -65,36 +73,43 @@ export class Room {
   list(role) { return [...this.players.values()].filter((p) => p.role === role); }
   // While hiders travel, seekers are off learning the land and hear nothing of them.
   away(p) { return this.phase === "hide" && p.role === "seeker"; }
+  // The wardrobe somebody is in, if they are, and who is holding its door from inside
+  closet(p) { return p.item == null ? wardrobe(p.s, this.slats) : null; }
+  holder(q) { for (const h of this.players.values()) if (h.tucked && h.item == null && shutIn(q, h.s)) return h; return null; }
+  // Shut away: nothing of them can be seen or touched from outside
+  shutAway(h, from) { const q = this.closet(h); return !!q && !q.open && !shutIn(q, from.s); }
   roster() {
     const left = Number.isFinite(this.ends) ? max(0, this.ends - this.time) : null;
     this.all({ type: "room", phase: this.phase, left, host: this.host, settings: this.settings, round: this.round, ring: this.ring, meet: this.meet.id, players: [...this.players.values()].map(({ id, name, color, look, kind, role, tucked, bot, score, it, stars, lost }) => ({ id, name, color, look, kind, role, ready: this.phase === "hide" && tucked, bot, score, it: round(it || 0), stars: stars || 0, ...(lost ? { lost: true } : null) })) });
   }
   // Others are told a thing is gone, never who has it.
-  show(q) { const { id, kind, x, y, z, yaw, open, tilt } = q, r = (v) => round(v * 100) / 100; return q.by == null ? { id, kind, x: r(x), y: r(y), z: r(z), yaw: r(yaw), ...(open == null ? null : { open }), ...(tilt == null ? null : { tilt: r(tilt) }) } : { id, kind, gone: true }; }
+  show(q) { const { id, kind, x, y, z, yaw, open, tilt, t } = q, r = (v) => round(v * 100) / 100; return q.by == null ? { id, kind, x: r(x), y: r(y), z: r(z), yaw: r(yaw), ...(open == null ? null : { open }), ...(tilt == null ? null : { tilt: r(tilt) }), ...(t == null ? null : { t: round(t * 1000) / 1000 }) } : { id, kind, gone: true }; }
   loose(...list) { for (const q of list) q.moved = true; this.all({ type: "items", items: list.map((q) => this.show(q)) }, (p) => this.away(p)); }
   charms() { return this.taken.map((t) => (t > this.time ? 1 : 0)).join(""); }
   you(p) {
     if (p.bot) return;
-    this.send(p.id, { type: "you", kind: p.item == null ? null : this.items[p.item].kind, tucked: p.tucked, acorns: p.acorns, ask: max(0, (p.cool.ask || 0) - this.time), charms: p.charms, slips: p.slips, slip: max(0, p.slip - this.time), frost: max(0, p.frost - this.time), den: p.den && this.phase === "seek" && p.role === "hider" ? p.den : null, x: p.s.x, y: p.s.y, z: p.s.z, yaw: p.s.yaw });
+    this.send(p.id, { type: "you", honey: !!p.honey, shy: !!p.shy, kind: p.item == null ? null : this.items[p.item].kind, tucked: p.tucked, statue: this.stone(p)?.id ?? null, acorns: p.acorns, ask: max(0, (p.cool.ask || 0) - this.time), charms: p.charms, slips: p.slips, slip: max(0, p.slip - this.time), frost: max(0, p.frost - this.time), den: p.den && this.phase === "seek" && p.role === "hider" ? p.den : null, x: p.s.x, y: p.s.y, z: p.s.z, yaw: p.s.yaw });
   }
-  fresh(kind = 0) { return { item: null, tucked: false, acorns: (!this.settings.even && who(kind).acorns) || 3, stars: 0, place: 0, odd: null, joined: false, charms: { frost: 1, echo: 0, feather: 0 }, slips: 1, slip: 0, frost: 0, den: null, wary: 0, pulse: 1, last: null, found: {}, cool: {}, hidden: 0, foundBy: null, it: 0, held: 0, safe: 0, rumour: null, moved: this.time }; }
-  join(id, name, look = 0, kind = 0) {
-    if (this.players.size >= 8) return this.send(id, { type: "full" });
+  fresh(kind = 0) { return { item: null, tucked: false, acorns: (!this.settings.even && who(kind).acorns) || 3, stars: 0, honey: false, shy: false, place: 0, odd: null, joined: false, charms: { frost: 1, echo: 0, feather: 0 }, slips: 1, slip: 0, frost: 0, den: null, pull: null, wary: 0, pulse: 1, last: null, found: {}, cool: {}, hidden: 0, foundBy: null, it: 0, held: 0, safe: 0, rumour: null, moved: this.time }; }
+  // was: who they were in the room before this one, and where they stand
+  join(id, name, look = 0, kind = 0, was = null) {
+    if (this.humans().length >= 8) return this.send(id, { type: "full" });
     const used = new Set([...this.players.values()].map((p) => p.color));
     let color = 0;
     while (used.has(color)) color++;
     if (!this.players.size) this.host = id;
-    const s = this.beside(color), role = this.phase === "seek" ? "seeker" : this.phase === "hide" ? (this.squash ? "seeker" : "hider") : this.phase === "tag" ? "runner" : this.phase === "stars" ? "hunter" : "free";
-    const at = this.phase === "tag" ? this.ringSpawns()[color % 8] : s; kind = num(kind | 0, 0, 20, 0);
-    this.players.set(id, { id, name: String(name || "Wanderer").replace(/[^\p{L}\p{N} _.-]/gu, "").slice(0, 16) || "Wanderer", color, look: num(look | 0, 0, 20, 0), kind, score: 0, n: 0, ...this.fresh(kind), role, s: stand(at) });
+    const s = this.beside(color), role = this.phase === "seek" ? "seeker" : this.phase === "hide" ? (this.squash ? "seeker" : "hider") : this.phase === "tag" ? "runner" : this.phase === "stars" ? "hunter" : this.phase === "honey" ? "sneak" : "free";
+    const old = was && this.before?.players.find((p) => p.id === was.id), stay = old && this.phase === "lobby" && was.seed === this.settings.seed && was.at;
+    const at = this.phase === "tag" ? this.ringSpawns()[color % 8] : stay ? { x: num(stay.x, -600, 600, s.x), y: num(stay.y, -300, 600, s.y), z: num(stay.z, -600, 600, s.z), yaw: num(stay.yaw, -7, 7, 0) } : s; kind = num(kind | 0, 0, 20, 0);
+    this.players.set(id, { id, name: String(name || "Wanderer").replace(/[^\p{L}\p{N} _.-]/gu, "").slice(0, 16) || "Wanderer", color, look: num(look | 0, 0, 20, 0), kind, score: old?.score || 0, n: 0, ...this.fresh(kind), role, s: stand(at) });
     const p = this.players.get(id);
     if (role === "seeker") p.charms = { frost: 0, echo: 0, feather: 0 };
-    this.greet(p, at);
+    this.greet(p, at, !!stay);
   }
   greet(p, at, back = false) {
     this.send(p.id, { type: "welcome", id: p.id, seed: this.phase === "load" ? this.coming : this.settings.seed, print: this.phase === "load" ? null : this.print, spawn: at, back });
     if (this.phase === "load") this.waiting.add(p.id);
-    else { this.send(p.id, this.things()); this.send(p.id, { type: "charms", on: this.charms() }); this.send(p.id, this.zoo()); if (this.stars) this.send(p.id, this.sky()); this.you(p); if (this.phase === "seek") this.spread(); }
+    else { this.send(p.id, this.things()); this.send(p.id, { type: "charms", on: this.charms() }); this.send(p.id, this.zoo()); if (this.stars) this.send(p.id, this.sky()); if (this.honey) this.send(p.id, hush.show(this.honey)); this.you(p); if (this.phase === "seek") this.spread(); }
     this.roster();
   }
   // A link that drops is usually back within seconds. Keep their place until it is clear it will not be.
@@ -110,14 +125,14 @@ export class Room {
       if (!this.list("seeker").length) this.squash && this.list("hider").length > 1 ? this.finish("Everyone squeezed in") : this.finish("The seeker left");
       else if (!this.list("hider").length) this.finish(this.phase === "hide" ? "Everyone left" : "Every hider was found", "seekers");
     } else if (this.phase === "tag") { const left = [...this.players.values()]; if (left.length < 2) this.finish("Not enough players to go on"); else if (!this.list("it").length) this.become(left[0]); }
-    else if (this.phase === "stars" && !this.humans().length) this.finish("Everyone left");
+    else if (["stars", "honey"].includes(this.phase) && !this.humans().length) this.finish("Everyone left");
     this.roster();
   }
 
   // ---- Worlds --------------------------------------------------------------------------
   // A different world. Everybody grows their own copy; the game goes on once all have it.
   change(seed, then = null) {
-    this.phase = "load"; this.ends = Infinity; this.ring = null; this.stars = null; this.then = then;
+    this.phase = "load"; this.ends = Infinity; this.ring = null; this.stars = null; this.honey = null; this.then = then;
     this.coming = String(seed).slice(0, 24);
     for (const p of [...this.players.values()]) p.bot ? this.players.delete(p.id) : (p.role = "free");
     this.waiting = new Set([...this.players.keys()]); this.late = this.time + 90; this.next = null;
@@ -145,26 +160,28 @@ export class Room {
     if (!all.length) return;
     this.round++;
     this.clean(); this.gathering();
-    const { mode } = this.settings, tag = mode === "tag" && all.length > 1, stars = mode === "stars", squash = (this.squash = mode === "sardines" && all.length > 2);
-    if (tag) all.forEach((p) => this.letGo(p));
+    const { mode } = this.settings, tag = mode === "tag" && all.length > 1, stars = mode === "stars", honey = mode === "honey", squash = (this.squash = mode === "sardines" && all.length > 2);
+    if (tag || honey) all.forEach((p) => this.letGo(p));
     this.ring = tag ? this.pitch() : null;
     this.stars = stars ? starfield(this.world, this.meet).map((q) => ({ ...q, by: null })) : null;
+    this.honey = honey ? hush.lay(this) : null; if (honey && !this.honey) return void this.send(this.host, { type: "event", kind: "nolair" });
     // Only those who are far from the others are brought along. A daily search always sets out from home.
     const spawns = {}, ring = tag ? this.ringSpawns() : null, bring = (p) => (this.daily ? true : tag ? flat(p.s, this.ring) > this.ring.r - 2 : all.length > 1 && flat(p.s, this.meet) > NEAR);
     all.forEach((p, i) => { if (!bring(p)) return; this.letGo(p); const at = this.daily ? this.world.spawns[i % this.world.spawns.length] : tag ? ring[i % ring.length] : this.beside(i); p.s = stand(at); p.moved = this.time; spawns[p.id] = at; });
     // Whoever has waited longest seeks next.
     const first = [...all].sort((a, b) => (a.sought || 0) - (b.sought || 0))[0];
     first.sought = this.round;
-    all.forEach((p) => Object.assign(p, this.fresh(p.kind), { item: p.item, role: stars ? "hunter" : p === first ? (tag ? "it" : squash ? "hider" : "seeker") : tag ? "runner" : squash ? "seeker" : "hider" }, p.s.mode === "climb" ? null : { s: { ...p.s, h: 1.25 } }));
+    all.forEach((p) => Object.assign(p, this.fresh(p.kind), { item: p.item, role: stars ? "hunter" : honey ? "sneak" : p === first ? (tag ? "it" : squash ? "hider" : "seeker") : tag ? "runner" : squash ? "seeker" : "hider" }, p.s.mode === "climb" ? null : { s: { ...p.s, h: 1.25 } }));
     for (const p of this.list("seeker")) p.charms = { frost: 0, echo: 0, feather: 0 };
-    this.phase = tag ? "tag" : stars ? "stars" : "hide"; if (squash) first.slips = 0;
+    this.phase = tag ? "tag" : stars ? "stars" : honey ? "honey" : "hide"; if (squash) first.slips = 0;
     this.began = this.time;
-    this.ends = this.time + (tag ? this.settings.tag : stars ? STARS : this.settings.hide);
+    this.ends = this.time + (tag ? this.settings.tag : stars ? STARS : honey ? hush.HONEY.time : this.settings.hide);
+    if (honey) this.players.set("bear", { ...this.fresh(), n: 0, id: "bear", bot: true, name: "Old Bramble", color: 7, look: 0, kind: 3, role: "bear", score: 0, s: hush.bear(this.honey) });
     if (tag) first.held = this.time + 5;
-    else if (all.length === 1 && !stars) this.practice();
-    this.tape = { who: [...this.players.values()].map(({ id, name, color }) => ({ id, name, color })), f: [], ev: [], t0: this.time, every: max(1, ((tag ? this.settings.tag : stars ? STARS : this.settings.hide + (this.settings.seek || 900)) / 400)) };
+    else if (all.length === 1 && !stars && !honey) this.practice();
+    this.tape = { who: [...this.players.values()].map(({ id, name, color }) => ({ id, name, color })), f: [], ev: [], t0: this.time, every: max(1, ((tag ? this.settings.tag : stars || honey ? STARS : this.settings.hide + (this.settings.seek || 900)) / 400)) };
     this.all({ type: "start", mode: this.settings.mode, spawns });
-    this.all(this.things()); if (stars) this.all(this.sky());
+    this.all(this.things()); if (stars) this.all(this.sky()); if (honey) this.all(hush.show(this.honey));
     this.all({ type: "charms", on: this.charms() });
     all.forEach((p) => this.you(p));
     this.roster();
@@ -188,7 +205,8 @@ export class Room {
       const s = spots.find((s) => !s.used && [...this.players.values()].every((p) => !p.bot || flat(p.s, s) > 70)) || spots[i], id = "bot" + i;
       if (!s) return;
       s.used = true; this.used.add(s.id);
-      this.players.set(id, { ...this.fresh(), n: 0, id, bot: true, name, color: 5 + i, look: 0, kind: 1 + ((i * 2 + this.round) % 7), role: "hider", tucked: true, score: 0, s: { x: s.x, y: s.y, z: s.z, yaw: r.next() * 6, mode: "ground", h: 0.72 }, where: `${s.owner} in ${s.region}` });
+      const rock = this.items[s.rock]; if (rock) (rock.t = 1), lodge(this.world, this.col, rock), this.loose(rock);
+      this.players.set(id, { ...this.fresh(), n: 0, id, bot: true, name, color: 5 + i, look: 0, kind: 1 + ((i * 2 + this.round) % 7), role: "hider", tucked: true, statue: s.statue ?? null, score: 0, s: { x: s.x, y: s.y, z: s.z, yaw: s.statue == null ? r.next() * 6 : s.yaw, mode: "ground", h: s.statue == null ? 0.72 : 1.25 }, where: `${s.owner} in ${s.region}` });
     });
     for (const s of spots) delete s.used;
     this.ends = this.time + 3;
@@ -211,10 +229,10 @@ export class Room {
   finish(why, side = null) {
     const took = this.phase === "hide" ? 0 : this.time - this.began, tag = this.phase === "tag";
     if (side === "hiders") for (const p of this.list("hider")) p.score += 3;
-    const stars = this.phase === "stars", squash = this.squash && !tag && !stars, fire = this.meet.id; this.gathering();
+    const stars = this.phase === "stars", honey = this.phase === "honey", squash = this.squash && !tag && !stars && !honey, fire = this.meet.id; this.gathering();
     this.phase = "results";
     this.ends = this.time + 90;
-    this.all({ type: "results", why, side, took, tag, stars: stars ? this.stars.length : 0, squash, fire, seed: this.settings.seed, daily: this.daily, players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, role: p.role, foundBy: p.foundBy, lasted: round(p.hidden), near: p.near || 0, it: round(p.it || 0), stars: p.stars, place: p.place, where: p.where || null, at: p.role === "hider" ? [round(p.s.x), round(p.s.z)] : null })) });
+    this.all({ type: "results", why, side, took, tag, stars: stars ? this.stars.length : 0, honey: honey ? this.honey.total : 0, squash, fire, seed: this.settings.seed, daily: this.daily, players: [...this.players.values()].filter((p) => p.role !== "bear").map((p) => ({ id: p.id, name: p.name, color: p.color, role: p.role, foundBy: p.foundBy, lasted: round(p.hidden), near: p.near || 0, it: round(p.it || 0), stars: p.stars, place: p.place, where: p.where || null, at: p.role === "hider" ? [round(p.s.x), round(p.s.z)] : null })) });
     // The replay goes out in pieces: one message may not be larger than about 16 KB.
     const { who, f, ev, every } = this.tape, size = 80, of = max(1, Math.ceil(f.length / size));
     for (let i = 0; i < of; i++) this.all({ type: "replay", part: i, of, f: f.slice(i * size, (i + 1) * size), ...(i ? null : { who, ev, every }) });
@@ -222,7 +240,7 @@ export class Room {
   }
   // Nothing is under way. Nobody is moved.
   lobby() {
-    this.phase = "lobby"; this.ends = Infinity; this.ring = null; this.stars = null; this.squash = false;
+    this.phase = "lobby"; this.ends = Infinity; this.ring = null; this.stars = null; this.honey = null; this.squash = false;
     for (const p of [...this.players.values()]) if (p.bot) this.players.delete(p.id); else p.role = "free";
     this.clean(); this.gathering();
     this.all(this.things()); this.all(this.zoo());
@@ -235,12 +253,13 @@ export class Room {
   // Can this seeker know where that hider is? If not, the position is never sent.
   sees(seeker, h) {
     const a = seeker.s, b = h.s, d = far(a, b);
+    if (this.shutAway(h, seeker) || this.veiled(h, seeker, 6)) return false;
     if (d < 2.6) return true;
     if (d > SIGHT) return false;
     // Low in the leaves or the long grass, you have to be nearly trodden on.
     if (b.h < 1 && h.item == null && d > 5 && this.leafy(b)) return false;
-    const wide = h.item == null ? [0] : [0, -0.6, 0.6], sx = (b.z - a.z) / d, sz = (a.x - b.x) / d;
-    for (const up of [1.05, 2.2]) for (const w of wide) for (const to of d > 70 ? [CHEST] : [0.25, CHEST, h.item == null ? b.h : 1.15])
+    const top = height(h.kind, b.h), wide = h.item == null ? [0] : [0, -0.6, 0.6], sx = (b.z - a.z) / d, sz = (a.x - b.x) / d;
+    for (const up of [height(seeker.kind, a.h) * 0.84, 2.2]) for (const w of wide) for (const to of d > 70 ? [top * 0.56] : [0.25, top * 0.56, h.item == null ? top : 1.15])
       if (this.col.clear(a.x, a.y + up, a.z, b.x + sx * w, b.y + to, b.z + sz * w)) return true;
     return false;
   }
@@ -284,13 +303,16 @@ export class Room {
       }
     }
     if (m.type === "door" && p.role !== "found" && this.phase !== "load" && !this.away(p)) return this.swing(p, m.id, m.shut === true);
-    if (p.role === "found" || this.phase === "load" || this.phase === "tag" || this.phase === "stars" || this.away(p)) return void (m.type === "lunge" && p.role === "it" && (p.lunge = this.time + 0.4));
+    if (m.type === "roll" && p.role !== "found" && this.phase !== "load" && !this.away(p)) return this.shove(p, m.id, m.dir);
+    if (p.role === "found" || this.phase === "load" || ["tag", "stars", "honey"].includes(this.phase) || this.away(p)) return void (m.type === "lunge" && p.role === "it" && (p.lunge = this.time + 0.4));
     if (m.type === "lift") return this.lift(p);
     if (m.type === "drop") return this.setDown(p);
     if (m.type === "charm") return this.use(p, m.kind);
     if (m.type === "ask") return this.ask(p);
     if (m.type === "help") return this.help(p, m.id);
     if (p.role === "seeker") return;
+    if (m.type === "stepin") return this.stepIn(p, m.id);
+    if (m.type === "pose") return this.pose(p, m.id);
     if (m.type === "tuck" && !p.tucked) this.tuck(p, true);
     else if (m.type === "untuck" && p.tucked) this.tuck(p, false);
     else if (m.type === "throw") this.throw(p, +m.yaw, +m.pitch);
@@ -298,18 +320,77 @@ export class Room {
   }
   // A door swings away from you as you walk into it, and can be shut again behind you. Both are heard.
   swing(p, id, shut) {
-    const q = this.items[id]; if (!Number.isInteger(id) || q?.kind !== "door" || !!q.open !== shut || !beside(q, p.s, 3)) return;
+    const q = this.items[id]; if (!Number.isInteger(id) || !hung(q?.kind) || !!q.open !== shut || !beside(q, p.s, q.kind === "slat" ? 2 : 3)) return;
+    if (q.kind === "slat") return this.latch(p, q, shut);
     if (shut && [...this.players.values()].some((o) => { const f = facing(q, o.s); return Math.abs(f.off) < 0.42 && Math.abs(f.side) < 1 && Math.abs(f.up) < 1.5; })) return this.send(p.id, { type: "event", kind: "noroom", door: true });
     q.open = shut ? 0 : facing(q, p.s).off > 0 ? 1 : -1;
     lodge(this.world, this.col, q); this.loose(q);
     this.noise({ ...doorway(q), y: q.y + 1 }, "door", 42, p.id);
   }
+  // A wardrobe opens at once, unless somebody inside is holding on. Then you have to keep pulling.
+  latch(p, q, shut) {
+    const h = this.holder(q), mine = shutIn(q, p.s);
+    if (!shut && h && h !== p && !mine) { if (p.pull?.id !== q.id) (p.pull = { id: q.id, t: 0, next: 0 }), this.send(p.id, { type: "event", kind: "pulling", id: q.id, need: PULL }); return; }
+    if (shut && this.jammed(q)) return this.send(p.id, { type: "event", kind: "noroom", door: true });
+    this.door(q, !shut, p.id);
+  }
+  jammed(q) { return [...this.players.values()].some((o) => { const f = facing(q, o.s); return Math.abs(f.off) < 0.36 && Math.abs(f.side) < 0.7 && Math.abs(f.up) < 1.5; }); }
+  door(q, open, by = null) { q.open = open ? -1 : 0; lodge(this.world, this.col, q); this.loose(q); this.noise({ ...doorway(q), y: q.y + 1 }, "door", 14, by); }
+  // Both of them hear it rattle. Let go of the handle and it is pulled shut again.
+  tug(dt) {
+    for (const p of this.players.values()) if (p.pull) {
+      const q = this.items[p.pull.id], f = facing(q, p.s), off = q.open || !this.holder(q);
+      if (off || p.role === "found" || f.off < 0 || f.off > 1.9 || Math.abs(f.side) > 1.2 || Math.abs(f.up) > 1.3) { p.pull = null; this.send(p.id, { type: "event", kind: "pulling", id: null }); if (off && !q.open) this.door(q, true); continue; }
+      if ((p.pull.t += dt) >= PULL) { p.pull = null; this.send(p.id, { type: "event", kind: "pulling", id: null }); this.log("near", p.s); this.door(q, true); continue; }
+      if (p.pull.t >= p.pull.next) { p.pull.next += RATTLE; const c = doorway(q); this.all({ type: "event", kind: "rattle", id: q.id, x: c.x, y: q.y + 1, z: c.z }, (o) => this.away(o) || far(o.s, c) > 22); }
+    }
+  }
+  // A page says it is leaning on a round stone, over and over while it does. Rolling one aside always
+  // wins, so nobody can be shut in, or out, by somebody holding it.
+  shove(p, id, dir) {
+    const q = this.items[id]; if (!Number.isInteger(id) || q?.kind !== "roller" || ![1, 0, -1].includes(dir) || p.tucked || !handy(q, p.s) || (dir > 0 && q.push?.dir < 0 && q.push.by !== p.id)) return;
+    if (!dir) return void (q.push?.by === p.id && (q.push.till = this.time)); // let go
+    q.push = { dir, by: p.id, till: this.time + 0.35, told: q.push?.told ?? 0 };
+  }
+  roll(dt) {
+    for (const q of this.rocks) if (q.push) {
+      const { dir, till } = q.push, was = q.t, over = this.time > till; if (!over) q.t = max(0, min(1, q.t + (dir * HEAVE * dt) / span(q)));
+      if (q.t !== was) Object.assign(q, rolled(q));
+      if (dir > 0 && q.t !== was && ([...this.players.values()].some((o) => o.role !== "found" && bumps(q, o.s)) || this.items.some((o) => shelter(o.kind) && o.by == null && bumps(q, o, 0.42)))) (q.t = was), Object.assign(q, rolled(q));
+      if (q.t !== was) lodge(this.world, this.col, q);
+      if (over || (q.push.told -= dt) <= 0) (q.push.told = 0.1), this.loose(q); if (over) q.push = null;
+    }
+  }
+  // Behind a hanging cloth, only somebody who gets down and looks can tell
+  veiled(h, from, near) { if (h.s.h >= 1 || h.item != null) return false; const q = under(this.world, h.s); return !!q?.cloth && far(h.s, from.s) > 0.75 && !(from.s.h < 1 && far(h.s, from.s) < near); }
+  // A cloth stirs whenever somebody goes in or comes out
+  stir(p) { const q = p.s.mode === "climb" ? null : under(this.world, p.s), id = q && q.y + 0.6 > p.s.y ? q.id : null; if ((p.beneath ?? null) === id) return; const was = p.beneath; p.beneath = id; const c = this.world.covers[id ?? was]; if (c.cloth) this.all({ type: "event", kind: "stir", id: c.id, x: c.x, y: c.y, z: c.z }, (o) => o === p || this.away(o) || far(o.s, c) > 16); }
+  fidget(p) { if (this.stone(p)) return; // it blinks instead
+    const q = this.closet(p); q && !q.open ? this.all({ type: "event", kind: "rattle", id: q.id, x: q.x, y: q.y + 1, z: q.z }, (o) => this.away(o) || far(o.s, q) > 22) : this.noise({ x: p.s.x, y: p.s.y, z: p.s.z }, "bush", 36, p.id); }
+  // Step into a wardrobe and pull it shut, in one go
+  stepIn(p, id) {
+    const q = this.items[id]; if (!Number.isInteger(id) || q?.kind !== "slat" || p.tucked || p.item != null || p.s.mode !== "ground" || (before(p.s, [q], 2.1) !== q && !shutIn(q, p.s))) return;
+    if (!shutIn(q, p.s) && !this.col.clear(p.s.x, p.s.y + 0.5, p.s.z, doorway(q).x + Math.sin(q.yaw) * 0.12, q.y + 0.6, doorway(q).z + Math.cos(q.yaw) * 0.12)) return;
+    if (this.holder(q) && !this.squash) return this.cannot(p, "taken");
+    p.s = { ...p.s, ...niche(q), vx: 0, vy: 0, vz: 0 }; p.moved = this.time; if (!q.open) this.door(q, true, p.id); this.tuck(p, true);
+  }
+  // Up on an empty plinth, and still as stone: one more animal in the garden
+  pose(p, id) {
+    const q = Number.isInteger(id) && this.world.statues[id]; if (!q || p.tucked || p.item != null || p.s.mode !== "ground" || vacant(this.world, p.s) !== q || !this.col.clear(p.s.x, p.s.y + CHEST, p.s.z, q.x, q.y + 0.6, q.z)) return;
+    if ([...this.players.values()].some((o) => o !== p && this.stone(o) === q)) return this.cannot(p, "stood");
+    p.s = { ...p.s, x: q.x, y: q.y, z: q.z, yaw: q.yaw, vx: 0, vy: 0, vz: 0 }; p.moved = this.time; this.tuck(p, true); p.statue = id; p.s.h = 1.25; this.you(p);
+  }
+  // Which plinth somebody is being a statue on
+  stone(p) { return p.tucked && p.statue != null ? this.world.statues[p.statue] : null; }
   tuck(p, on) {
+    p.statue = null;
     if (on && p.item != null && !shelter(this.items[p.item].kind)) return;
     p.tucked = on; p.since = this.time;
     if (p.s.mode !== "climb") p.s.h = on ? 0.72 : 1.25;
     // Take a breath and slip under
     if (on && p.s.mode === "swim") { const w = this.world.water(p.s.x, p.s.z), y = min(p.s.y, max(w - 1.25, this.world.height(p.s.x, p.s.z) + 0.05)); if (w - y < 1 || !this.world.lilies.some((q) => flat(q, p.s) < q.r)) return void ((p.tucked = false), this.you(p), this.cannot(p, "shallow")); p.s.y = y; p.cool.bubble = this.time + 4; }
+    // The door of a wardrobe goes with you: shut once you are in, open as you step out.
+    const q = p.s.mode === "climb" ? null : this.closet(p); if (q && !q.open === !on && !(on && this.jammed(q))) this.door(q, !on, p.id);
     this.you(p);
     if (this.phase === "hide") this.roster();
   }
@@ -449,9 +530,9 @@ export class Room {
   // still run right past.
   reach(p, dt) {
     for (const h of this.list("hider")) {
-      const d = far(h.s, p.s);
+      const d = far(h.s, p.s); if (d < 4 && (this.shutAway(h, p) || this.veiled(h, p, 9))) { p.found[h.id] = 0; continue; }
       // Never through a wall, floor or tree: the seeker has to work out the way in.
-      const near = d < FIND_RANGE && [0.35, CHEST].some((t) => this.col.clear(p.s.x, p.s.y + min(CHEST, p.s.h - 0.2), p.s.z, h.s.x, h.s.y + min(t, h.s.h - 0.15), h.s.z));
+      const near = d < FIND_RANGE && [0.35, CHEST].some((t) => this.col.clear(p.s.x, p.s.y + min(CHEST, height(p.kind, p.s.h) - 0.15), p.s.z, h.s.x, h.s.y + min(t, height(h.kind, h.s.h) - 0.12), h.s.z));
       p.found[h.id] = near ? (p.found[h.id] || 0) + dt : 0;
       if (near && p.found[h.id] >= (h.tucked ? SEARCH : 0.08)) { this.find(p, h); if (p.role !== "seeker") return; continue; }
       const c = (h.close ||= {});
@@ -539,7 +620,7 @@ export class Room {
     p.it += dt;
     if (p.held > this.time) return;
     const reach = p.lunge > this.time ? TAG_RANGE + 0.7 : TAG_RANGE;
-    for (const h of this.list("runner")) if (h.safe <= this.time && far(h.s, p.s) < reach && this.col.clear(p.s.x, p.s.y + CHEST, p.s.z, h.s.x, h.s.y + min(CHEST, h.s.h - 0.15), h.s.z)) { this.log("tag", h.s); return this.become(h, p); }
+    for (const h of this.list("runner")) if (h.safe <= this.time && far(h.s, p.s) < reach && this.col.clear(p.s.x, p.s.y + CHEST, p.s.z, h.s.x, h.s.y + min(CHEST, height(h.kind, h.s.h) - 0.12), h.s.z)) { this.log("tag", h.s); return this.become(h, p); }
   }
 
   // ---- Traces ------------------------------------------------------------------------------
@@ -571,7 +652,7 @@ export class Room {
     if (Number.isInteger(s.n)) { if (s.n <= p.n) return; p.n = s.n; }
     p.s.pk = !!s.pk && p.tucked; p.s.e = num(s.e | 0, 0, 3, 0);
     // Curled up means still. Under a box you can shuffle.
-    if (p.tucked && p.item == null) return void (p.s.yaw = s.yaw);
+    if (p.tucked && p.item == null) return void (this.stone(p) || (p.s.yaw = s.yaw));
     // Too far to have walked? Wait a second to see whether they really are there. Turning somebody
     // away for ever would leave them where nobody else sees them.
     const jump = (a, t) => far(s, a) > 3 + 38 * min(3, this.time - t);
@@ -587,20 +668,23 @@ export class Room {
       if (this.phase === "hide") this.release();
       else if (this.phase === "seek") { const n = this.list("hider").length; this.finish(n > 1 ? `Time! ${n} hiders were never found` : `Time! ${this.list("hider")[0]?.name || "One hider"} was never found`, "hiders"); }
       else if (this.phase === "tag") { const best = [...this.players.values()].sort((a, b) => a.it - b.it)[0]; best.score += 3; this.finish(`${best.name} was "it" the least`, best.id); }
+      else if (this.phase === "honey") this.finish(this.humans().length > 1 ? hush.most(this.humans()) : "Time! The bear is up for its breakfast");
       else if (this.phase === "stars") this.finish(this.humans().length > 1 ? this.most() : "Time! The stars have faded");
       else if (this.phase === "results") this.lobby();
     }
     // Everyone settled for a moment? Then there is no reason to wait.
     if (this.phase === "hide") { const h = this.list("hider"); if (h.length && !h[0].bot && h.every((p) => p.tucked && this.time - p.since > 4)) this.release(); }
+    this.tug(dt); this.roll(dt);
     if (this.phase === "tag") for (const p of this.list("it")) this.chase(p, dt);
     if (this.phase === "stars") for (const p of this.humans()) if (this.phase === "stars") this.hunt(p);
+    if (this.phase === "honey") hush.tick(this, dt);
     if (this.phase === "seek") {
       const [from, to, every] = this.clue(), total = this.humans().length < 2 ? 420 : this.settings.seek || 900, u = min(1, (this.time - this.began) / (total * 0.75));
       let news = false;
       for (const p of this.list("hider")) {
         if (!p.joined) p.hidden += dt; this.guard(p);
         // Critters cannot keep quite still when somebody is close
-        if (p.bot && (p.cool.fidget || 0) < this.time && this.humans().some((o) => far(o.s, p.s) < 34)) (p.cool.fidget = this.time + 22 + this.rng() * 14), this.noise({ x: p.s.x, y: p.s.y, z: p.s.z }, "bush", 36, p.id);
+        if (p.bot && (p.cool.fidget || 0) < this.time && this.humans().some((o) => far(o.s, p.s) < 34)) (p.cool.fidget = this.time + 22 + this.rng() * 14), this.fidget(p);
         if (p.tucked && p.item == null && this.pads(p.s) && (p.kind !== 5 || this.settings.even) && (p.cool.bubble || 0) < this.time) (p.cool.bubble = this.time + 7), this.noise({ ...p.s, y: this.world.water(p.s.x, p.s.z) }, "bubbles", 16, p.id);
         if (this.time - p.told > every && p.slip <= this.time) { const r = from * (to / from) ** u; if (p.rumour.r > from || r < p.rumour.r * 0.97) this.rumour(p, r), (news = true); else p.told = this.time; }
       }
@@ -611,11 +695,11 @@ export class Room {
         if (this.phase === "seek" && (p.pulse -= dt) <= 0) (p.pulse = SENSE), this.sense(p);
       }
     }
-    if (this.phase !== "tag" && this.phase !== "stars") for (const p of this.players.values()) if (!p.bot && !p.tucked && !this.away(p)) { if (this.phase === "hide" || this.phase === "seek") this.gather(p); this.trace(p); }
+    if (!["tag", "stars", "honey"].includes(this.phase)) for (const p of this.players.values()) if (!p.bot && !p.tucked && !this.away(p)) { this.stir(p); if (this.phase === "hide" || this.phase === "seek") this.gather(p); this.trace(p); }
     if (this.due.length) { for (const q of this.due.filter((q) => q.t <= this.time)) this.noise(q.at, "acorn", 55, null); this.due = this.due.filter((q) => q.t > this.time); }
     if ((this.slow -= dt) <= 0) {
       this.slow = 0.25; this.tell();
-      if (["hide", "seek", "tag", "stars"].includes(this.phase) && this.time - this.tape.t0 >= this.tape.f.length * this.tape.every)
+      if (["hide", "seek", "tag", "stars", "honey"].includes(this.phase) && this.time - this.tape.t0 >= this.tape.f.length * this.tape.every)
         this.tape.f.push(this.tape.who.map(({ id }) => { const p = this.players.get(id); return p ? [round(p.s.x), round(p.s.z), p.role === "seeker" || p.role === "it" ? 1 : p.role === "found" ? 2 : 0] : 0; }));
     }
     this.snap -= dt;
@@ -631,7 +715,7 @@ export class Room {
         if (this.phase === "seek" && p.role === "hider" && me.role === "seeker" && !this.sees(me, p)) continue;
         const kind = p.item == null ? undefined : this.items[p.item].kind, { x, y, z, yaw, mode, h, pk, e, vx = 0, vy = 0, vz = 0, nx = 0, ny = 0, nz = 0 } = p.s, q = { id: p.id, x: r2(x), y: r2(y), z: r2(z), yaw: r2(yaw), mode };
         // Leave out whatever is nothing: twenty of these a second go to everybody.
-        for (const [k, v] of Object.entries({ d: p.tucked ? kind : 0, c: p.tucked ? 0 : kind, l: p.tucked, pk, e, vx: r2(vx), vy: r2(vy), vz: r2(vz), nx: r2(nx), ny: r2(ny), nz: r2(nz) })) if (v) q[k] = v;
+        for (const [k, v] of Object.entries({ d: p.tucked ? kind : 0, c: p.tucked ? 0 : p.honey ? "honey" : kind, l: p.tucked, st: (this.stone(p)?.id ?? -1) + 1, pk, e, vx: r2(vx), vy: r2(vy), vz: r2(vz), nx: r2(nx), ny: r2(ny), nz: r2(nz) })) if (v) q[k] = v;
         if (h < 1) q.h = 0.72;
         seen.push(q);
       }

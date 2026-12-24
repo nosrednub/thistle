@@ -14,7 +14,7 @@ export function friendsFor(w, round, from) {
   const r = stream(w.seed, "friends", round), out = [], clear = (q) => out.every((o) => flat(o, q) > 48) && flat(q, from) > 26, dry = (q) => w.water(q.x, q.z) <= w.height(q.x, q.z);
   const beside = (o, gap) => { for (let k = 0; k < 10; k++) { const a = r.next() * 2 * PI, x = o.x + cos(a) * gap, z = o.z + sin(a) * gap, y = w.height(x, z), q = { x, y, z }; if (dry(q) && Math.abs(y - o.y) < 1.4 && !w.col.touches(x, y + 0.85, z, 0.42) && !w.bushes.some((b) => flat(b, q) < b.r + 0.6) && w.col.slope(x, z)[1] > 0.82) return q; } };
   const take = (kind, list, gap, n, reach) => { let left = n; for (const o of r.shuffle(list.filter((q) => flat(q, from) < reach))) { if (!left) break; const q = gap ? beside(o, gap(o)) : { x: o.x, y: o.y, z: o.z }; if (q && clear(q)) out.push({ kind, ...q }), left--; } };
-  const bushes = w.bushes.filter((b) => !b.heap), trees = w.flora.filter((f) => f.k.tree && f.k.kind !== "pine"), odd = w.spots.filter((q) => !["bush", "grass", "tall grass"].includes(q.owner));
+  const bushes = w.bushes.filter((b) => !b.heap), trees = w.flora.filter((f) => f.k.tree && f.k.kind !== "pine"), odd = w.spots.filter((q) => !q.added && !["bush", "grass", "tall grass"].includes(q.owner));
   // Underground there are no birds, and nobody waits out on the hillside.
   if (w.deep) { const below = (q) => hypot(q.x, q.z) < 230 && w.col.ray(q.x, q.y + 1.6, q.z, 0, 1, 0, 90); take("squirrel", trees.filter(below), () => 2.3, 4, 600); take("jar", odd.filter(below), null, 5, 600); }
   else for (const [reach, n] of [[230, 1], [600, 2]]) { take("robin", bushes, (b) => b.r + 0.95, n, reach); take("squirrel", trees, () => 2.3, n, reach); take("jar", odd, null, n, reach); }
