@@ -71,6 +71,7 @@ const kit = {
   chirp: (d) => { const f = 2200 + Math.random() * 1600; for (let i = 0; i < 2 + Math.random() * 4; i++) tone(d, f * (0.9 + Math.random() * 0.3), f, 0.035, 0.07, "sine", i * 0.11); }, cricket: (d) => { for (let i = 0; i < 7; i++) tone(d, 4300, 4200, 0.014, 0.03, "sine", i * 0.055); },
   creak: (d) => { for (let i = 0; i < 9; i++) tone(d, 190 + i * 16 + Math.random() * 40, 160 + i * 14, 0.05 + 0.02 * Math.random(), 0.05, "sawtooth", i * 0.045 + Math.random() * 0.012); hush(d, 700, 0.08, 0.4, 0.6); },
   shut: (d) => (hush(d, 210, 0.5, 0.14), tone(d, 105, 60, 0.3, 0.13), hush(d, 2100, 0.1, 0.03, 2, "bandpass", 0.05)), oar: (d, k = 1) => (hush(d, 620, 0.1 + 0.1 * k, 0.34, 0.5), hush(d, 1500, 0.05, 0.2, 0.7, "bandpass", 0.12)),
+  bubbles: (d) => [0, 0.13, 0.22, 0.4].forEach((t, i) => tone(d, 420 + i * 90, 900 + i * 120, 0.1, 0.07, "sine", t)), star: (d) => [784, 1175, 1568].forEach((f, i) => tone(d, f, f, 0.13, 0.4, "sine", i * 0.06)),
   rustle: (d) => hush(d, 3200 + Math.random() * 1400, 0.09, 0.16, 0.5),
   tick: (d) => tone(d, 880, 880, 0.07, 0.06), sense: (d) => tone(d, 220, 440, 0.14, 0.5),
 };

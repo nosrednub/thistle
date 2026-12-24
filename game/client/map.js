@@ -51,6 +51,8 @@ export class Chart {
       for (const q of w.regions) word(q.name, X(q.x), Z(q.z), 18, "#4a3524", undefined, "italic 600");
       if (k > 0.75) for (const q of w.places) word(q.name, X(q.x), Z(q.z) + 19 * u, 12.5, "#3a2c22", undefined, "600");
     }
+    for (const q of o.fires || []) { const x = X(q.x), y = Z(q.z), r = (q.meet ? 11 : 8) * u; g.globalAlpha = q.found || q.meet ? 1 : 0.55; if (q.meet) disc(q.x, q.z, r * 1.35, "#ffcf5a55", "#c8662a", 2); g.fillStyle = q.found || q.meet ? "#e8792b" : "#7c7266"; g.strokeStyle = "#fff8e6"; g.lineWidth = 2 * u; g.beginPath(); g.moveTo(x, y - r); g.bezierCurveTo(x + r * 1.1, y - r * 0.1, x + r * 0.7, y + r * 0.9, x, y + r * 0.9); g.bezierCurveTo(x - r * 0.7, y + r * 0.9, x - r * 1.1, y - r * 0.1, x, y - r); g.fill(); g.stroke(); if (o.names && k > 0.75) word(q.name, x, y + 24 * u, 12, "#7a3512", undefined, "700"); g.globalAlpha = 1; }
+    for (const q of o.stars || []) { const x = X(q.x), y = Z(q.z), r = 8 * u; g.beginPath(); for (let i = 0; i < 10; i++) { const a = (i / 10) * 2 * PI - PI / 2, d = i % 2 ? r * 0.45 : r; g[i ? "lineTo" : "moveTo"](x + Math.cos(a) * d, y + Math.sin(a) * d); } g.closePath(); g.fillStyle = "#ffcf4a"; g.strokeStyle = "#7a4a10"; g.lineWidth = 1.6 * u; g.fill(); g.stroke(); }
     for (const b of o.birds || []) (disc(b.x, b.z, 9 * u, "#ffffffcc", "#1d2a2c", 2), word("Birds", X(b.x), Z(b.z) - 14 * u, 13, "#1d2a2c", undefined, "700"));
     for (const q of o.trails || []) { g.strokeStyle = q.color; g.lineWidth = 3 * u; g.globalAlpha = 0.7; g.beginPath(); q.pts.forEach((p, i) => g[i ? "lineTo" : "moveTo"](X(p[0]), Z(p[1]))); g.stroke(); g.globalAlpha = 1; }
     for (const q of o.rings || []) { g.globalAlpha = q.a; disc(q.x, q.z, q.r * u, null, q.color, 3); word(q.text, X(q.x), Z(q.z) + 30 * u, 14, "#7a2c12", undefined, "700"); g.globalAlpha = 1; }
@@ -60,6 +62,7 @@ export class Chart {
       if (p.yaw != null) { g.save(); g.translate(x, y); g.rotate(PI - p.yaw); g.beginPath(); g.moveTo(0, -r * 1.75); g.lineTo(r * 1.05, r); g.lineTo(0, r * 0.45); g.lineTo(-r * 1.05, r); g.closePath(); g.fillStyle = p.color; g.fill(); g.strokeStyle = "#fff"; g.lineWidth = 2.4 * u; g.stroke(); g.restore(); } else disc(p.x, p.z, p.big ? r * 1.1 : r * 0.75, p.color, "#fff", 2.4);
       if (p.name) word(p.name, x, y - 14 * u, 13, "#1d2a2c", undefined, "700"); g.globalAlpha = 1;
     }
+    if (o.cross) { g.strokeStyle = "#1d2a2c"; g.lineWidth = 2.5 * u; g.beginPath(); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) (g.moveTo(W / 2 + a * 6 * u, H / 2 + b * 6 * u), g.lineTo(W / 2 + a * 16 * u, H / 2 + b * 16 * u)); g.stroke(); }
     g.restore();
   }
 }
@@ -76,7 +79,7 @@ export class Replay {
     const now = min(1, this.t) * last, i0 = Math.floor(now), people = [], trails = [], rings = []; let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
     for (const row of this.f) for (const q of row) if (q) (x0 = min(x0, q[0])), (x1 = max(x1, q[0])), (z0 = min(z0, q[1])), (z1 = max(z1, q[1]));
     who.forEach((p, k) => { const a = this.f[i0][k], b = this.f[min(last, i0 + 1)][k] || a, color = coat(p.color).scarf; if (!a) return; const u = now % 1, x = a[0] + (b[0] - a[0]) * u, z = a[1] + (b[1] - a[1]) * u; trails.push({ color, pts: [...this.f.slice(max(0, i0 - 60), i0 + 1).map((r) => r[k]).filter(Boolean), [x, z]] }); people.push({ x, z, color, big: a[2] === 1, dim: a[2] === 2, name: a[2] === 1 ? `${p.name} (${ring ? "it" : "seeking"})` : p.name }); });
-    for (const [t, kind, x, z] of ev) { const age = ((now - t) / max(1, last)) * LEN; if (age >= 0 && age < 1.8) rings.push({ x, z, r: 12 + age * 18, a: 1 - age / 1.8, color: "#cf4a2c", text: { found: "Found!", near: "So close!", birds: "Birds!", tag: "Tagged!" }[kind] || kind }); }
+    for (const [t, kind, x, z] of ev) { const age = ((now - t) / max(1, last)) * LEN; if (age >= 0 && age < 1.8) rings.push({ x, z, r: 12 + age * 18, a: 1 - age / 1.8, color: "#cf4a2c", text: { found: "Found!", near: "So close!", birds: "Birds!", tag: "Tagged!", star: "Star!" }[kind] || kind }); }
     chart.draw(this.c.getContext("2d"), 640, 640, { x: (x0 + x1) / 2, z: (z0 + z1) / 2, m: max(150, (x1 - x0) * 1.3, (z1 - z0) * 1.3) }, { people, trails, rings, ring, names: true, unit: 1.3 });
   }
 }

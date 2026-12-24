@@ -2,14 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Hide &amp; Seekers</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+<title>Thistle</title>
+<meta name="description" content="Hide and seek, tag, star hunts and sardines on huge islands that are never the same twice. Play in your browser, alone or with up to seven friends." />
 <link rel="icon" href="data:," />
 <style>
   :root { --night: #12232b; --glass: #12232be6; --cream: #fbf1dc; --soft: #c9d3cc; --gold: #f2bd57; --rust: #d9542f; --line: #fbf1dc2e; --serif: "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif; font: 16px/1.45 system-ui, sans-serif; color: var(--cream); }
   * { box-sizing: border-box; }
-  body { margin: 0; overflow: hidden; background: var(--night); }
-  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+  body { margin: 0; overflow: hidden; background: var(--night); overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } input { -webkit-user-select: text; user-select: text; }
+  body[data-input="pad"] :focus { outline: 3px solid #8fe0d2; outline-offset: 2px; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
   h1, h2, h3 { font-family: var(--serif); font-weight: 600; margin: 0; text-wrap: balance; }
   p { margin: 0; text-wrap: pretty; }
   button, input, select { font: inherit; color: inherit; border-radius: 10px; border: 1px solid var(--line); background: #ffffff14; padding: 10px 14px; min-width: 0; }
@@ -34,7 +36,9 @@
   #title .big small { display: block; font-weight: 400; font-size: 13.5px; opacity: 0.78; }
   #cast { align-self: end; justify-self: end; margin: 0 clamp(20px, 5vw, 80px) clamp(24px, 6vh, 60px) 0; text-align: center; display: grid; gap: 8px; min-width: 240px; }
   #cast .row { align-items: center; } #cast .row button { flex: 0 0 auto; width: 48px; height: 48px; padding: 0; font-size: 22px; background: var(--glass); }
-  #cast h2 { font-size: 30px; text-shadow: 0 2px 10px #000a; }
+  #cast h2 { font-size: 30px; text-shadow: 0 2px 10px #000a; flex: 1; }
+  .knack { background: var(--glass); border: 1px solid var(--line); border-radius: 14px; padding: 13px 16px; text-align: left; width: 300px; max-width: 100%; font-size: 14px; } .knack h3 { font-size: 18px; } .knack p { color: var(--soft); margin: 2px 0 9px; }
+  .bars { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; align-items: center; font-size: 13px; } .bars i { height: 7px; border-radius: 5px; background: linear-gradient(90deg, var(--gold) calc(var(--n) * 20%), #ffffff1f 0); }
   /* Menu */
   #menu { position: fixed; inset: 0; display: grid; place-items: center; padding: 20px; background: #0a161bb0; }
   #menu .panel { width: min(900px, 100%); height: min(680px, 100%); background: #14262e; border: 1px solid var(--line); border-radius: 18px; display: grid; grid-template-columns: 190px 1fr; overflow: hidden; }
@@ -46,13 +50,15 @@
   #menu section p { color: var(--soft); max-width: 62ch; }
   .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .modes button { text-align: left; display: grid; gap: 4px; padding: 14px 16px; align-content: start; } .modes small { font-weight: 400; color: var(--soft); }
   [aria-pressed="true"] { border-color: var(--gold) !important; box-shadow: inset 0 0 0 1px var(--gold); }
-  #worlds { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; } #worlds button { padding: 0 0 9px; overflow: hidden; display: grid; text-align: left; font-size: 14px; }
+  #worlds { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; } .land { display: grid; gap: 6px; align-content: start; } #worlds .row button { padding: 6px 4px; font-size: 13px; display: block; text-align: center; } #worlds .land > button { padding: 0 0 9px; overflow: hidden; display: grid; text-align: left; font-size: 14px; }
   #worlds img { width: 100%; aspect-ratio: 16/9; object-fit: cover; background: #35525c; margin-bottom: 7px; } #worlds b, #worlds span { padding: 0 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #worlds span { font-weight: 400; color: var(--soft); }
   #kinds, #hats { display: flex; flex-wrap: wrap; gap: 8px; } #hats small { display: block; font-weight: 400; color: var(--soft); }
   .check { display: flex; align-items: center; gap: 9px; font-size: 15px; } .check input { width: 18px; height: 18px; accent-color: var(--gold); } input[type="range"] { padding: 0; accent-color: var(--gold); }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; } .tabs button { padding: 7px 13px; font-size: 14px; }
+  #controls { display: grid; gap: 14px; } #controls svg { width: 100%; max-width: 570px; } #controls text { fill: var(--cream); font: 600 13px system-ui, sans-serif; text-anchor: middle; } #controls .note { font-weight: 400; fill: var(--soft); } #controls .body { fill: #0a161b88; stroke: var(--line); stroke-width: 2; } #controls .cap > :first-child { fill: #ffffff12; stroke: var(--line); stroke-width: 1.5; } #controls .cap text { opacity: 0.45; } #controls .cap.on > :first-child { fill: #f2bd5733; stroke: var(--gold); } #controls .cap.on text { opacity: 1; } #controls .line { fill: none; stroke: var(--gold); stroke-width: 2; } #controls .cap .line { stroke: var(--line); } #controls .lit { fill: #f2bd5744; } #controls .ringed { fill: none; stroke: var(--line); stroke-width: 2; } #controls dd b { color: var(--cream); }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 9px 18px; margin: 0; } dt { text-align: right; } dd { margin: 0; color: var(--soft); }
   kbd { font: 600 12.5px/1 ui-monospace, Menlo, monospace; background: #fbf1dc; color: #1d2a2c; border-radius: 6px; padding: 4px 7px; white-space: nowrap; }
-  #after { display: grid; grid-template-columns: 1fr 320px; gap: 22px; } #replay { width: 100%; aspect-ratio: 1; border-radius: 12px; display: block; }
+  #after { display: grid; grid-template-columns: 1fr 236px; gap: 22px; } #replay { width: 100%; aspect-ratio: 1; border-radius: 12px; display: block; }
   #results { display: grid; gap: 7px; align-content: start; } #results h3 { font-size: 21px; margin-bottom: 4px; }
   /* In play */
   .hud { position: fixed; pointer-events: none; text-shadow: 0 1px 3px #000b, 0 0 14px #0006; }
@@ -66,9 +72,16 @@
   #charms { left: 18px; bottom: 18px; display: flex; gap: 10px; } #charms div { background: var(--glass); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; font-size: 13px; text-shadow: none; min-width: 84px; } #charms div.off { opacity: 0.42; } #charms b { display: block; font-size: 15px; margin-top: 6px; } #charms em { font-style: normal; color: var(--gold); }
   #warm { top: 82px; left: 50%; transform: translateX(-50%); text-align: center; font-size: 15px; } #warm div { display: flex; gap: 5px; margin: 0 auto 5px; width: 210px; } #warm i { flex: 1; height: 9px; border-radius: 5px; background: #0a161b99; transition: background 0.4s; }
   #lesson { top: 118px; left: 18px; background: var(--glass); border: 1px solid var(--line); border-radius: 16px; padding: 16px 22px; width: min(340px, 88vw); text-shadow: none; } #lesson h2 { font-size: 22px; margin-bottom: 4px; } #lesson small { display: block; color: var(--soft); margin-top: 9px; }
-  #bigmap { position: fixed; inset: 0; background: #0a161bcc; display: grid; place-items: center; } #bigmap canvas { border-radius: 16px; box-shadow: 0 0 0 6px #fbf1dc, 0 14px 60px #000a; cursor: crosshair; } #bigmap p { position: fixed; bottom: 14px; font-size: 14px; text-shadow: 0 1px 3px #000; }
+  #bigmap { position: fixed; inset: 0; background: #0a161bcc; display: grid; place-items: center; } #bigmap canvas { border-radius: 16px; box-shadow: 0 0 0 6px #fbf1dc, 0 14px 60px #000a; cursor: crosshair; } #bigmap canvas { touch-action: none; } #closemap { position: fixed; top: max(14px, env(safe-area-inset-top)); right: 16px; background: var(--glass); } #bigmap p { position: fixed; bottom: 14px; font-size: 14px; text-shadow: 0 1px 3px #000; }
   #loading { position: fixed; inset: 0; display: grid; place-content: center; gap: 16px; text-align: center; background: radial-gradient(circle at 50% 40%, #24464f, #0d1c23 75%); } #loading h2 { font-size: 34px; } #loading div { width: 300px; height: 6px; border-radius: 6px; background: #ffffff22; overflow: hidden; margin: auto; } #loading i { display: block; height: 100%; width: 0; background: var(--gold); }
+  /* On glass */
+  #touch, #stick { display: none; } #stick { position: fixed; left: -58px; top: -58px; width: 116px; height: 116px; border-radius: 50%; border: 2px solid #fbf1dc88; background: #0a161b44; pointer-events: none; } #stick i { position: absolute; left: 33px; top: 33px; width: 50px; height: 50px; border-radius: 50%; background: #fbf1dcaa; }
+  body[data-input="touch"] #touch, body[data-input="touch"] #stick { display: block; }
+  #touch button { position: fixed; touch-action: none; background: var(--glass); border: 1.5px solid #fbf1dc66; font-size: 14px; line-height: 1.15; padding: 6px; } #touch button.on { background: var(--gold); color: #2a1c08; }
+  #tjump, #tact, #tuse, #tslip { border-radius: 50%; } #tjump { right: 26px; bottom: 28px; width: 104px; height: 104px; font-size: 16px !important; } #tact { right: 142px; bottom: 22px; width: 92px; height: 92px; } #tuse { right: 126px; bottom: 124px; width: 82px; height: 82px; } #tslip { right: 24px; bottom: 146px; width: 82px; height: 82px; } #tstart { left: 50%; transform: translateX(-50%); bottom: 24px; padding: 11px 18px !important; } #tmap { right: 100px; top: 16px; min-width: 72px; min-height: 44px; } #tmenu { right: 18px; top: 16px; min-width: 72px; min-height: 44px; }
+  body[data-input="touch"] #mini { top: 72px; right: 18px; bottom: auto; width: 128px; height: 128px; } body[data-input="touch"] #place { top: 206px; right: 18px; bottom: auto; width: 128px; font-size: 14px; } body[data-input="touch"] #charms { bottom: auto; top: 50%; } body[data-input="touch"] #charms div { pointer-events: auto; touch-action: none; } body[data-input="touch"] #bottom { bottom: 78px; } body[data-input="touch"] #lesson { width: min(290px, 44vw); padding: 12px 16px; }
   @media (max-width: 760px) { #title { grid-template-columns: 1fr; grid-template-rows: auto; background: #0d1c23b8; } #cast { justify-self: center; margin: 0 0 24px; } #menu .panel { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } #menu nav { grid-auto-flow: column; overflow: auto; } #menu nav h2 { display: none; } #menu nav .end { margin: 0; } #after, .modes { grid-template-columns: 1fr; } }
+  @media (max-height: 520px) { #toast { font-size: 17px; top: 17%; width: min(420px, 50vw); } #clock b { font-size: 24px; } }
   @media (max-height: 780px) { #title .big button { padding: 8px 16px; font-size: 16px; } #title .big small { font-size: 12.5px; } #title form { gap: 8px; } }
 </style>
 </head>
@@ -82,25 +95,27 @@
   <div id="lesson" class="hud" hidden><h2></h2><p></p><small></small></div>
   <div id="bottom" class="hud"><div id="stamina"><i></i></div><div id="keys"></div></div>
   <div id="charms" class="hud"></div>
+  <div id="stick" hidden><i></i></div>
+  <div id="touch"><button id="tjump">Jump</button><button id="tact" hidden></button><button id="tuse" hidden></button><button id="tslip" hidden></button><button id="tstart" hidden></button><button id="tmap">Map</button><button id="tmenu">Menu</button></div>
   <div id="place" class="hud"></div>
   <canvas id="mini" class="hud" width="356" height="356" aria-hidden="true"></canvas>
 </div>
-<div id="bigmap" hidden><canvas id="chart" aria-label="Map of the island"></canvas><p>Scroll to zoom, drag to move, click to set a marker. M closes the map.</p></div>
+<div id="bigmap" hidden><canvas id="chart" aria-label="Map of the island"></canvas><p>Zoom, drag, and choose a place to mark it. Between rounds, choose a campfire you have found to travel there.</p><button id="closemap">Close</button></div>
 <div id="title" hidden>
   <form>
-    <div><h1>Hide &amp; Seekers</h1></div>
-    <p class="sub">One whole island, never the same twice. Go and get lost in it.</p>
+    <div><h1>Thistle</h1></div>
+    <p class="sub">Hide and seek on a whole island, never the same twice. Go and get lost in it.</p>
     <label>Your name <input id="name" maxlength="16" autocomplete="off" placeholder="Wanderer" /></label>
     <div class="big">
       <button type="button" class="go" id="host">Play with friends<small>Open a room and send them the link</small></button>
       <div class="row"><input id="code" maxlength="5" autocomplete="off" spellcheck="false" placeholder="Room code" aria-label="Room code" /><button type="submit" id="join" style="font-size:16px;padding:10px 14px;text-align:center;flex:0 0 130px">Join</button></div>
-      <button type="button" id="learn">Learn to play<small>Climb, glide, ropes and hiding, in about four minutes</small></button>
-      <button type="button" id="solo">Explore or practice alone<small>Wander, or search for three hidden critters</small></button>
+      <button type="button" id="learn">Learn to play<small>Climb, glide, ropes and hiding, one thing at a time</small></button>
+      <button type="button" id="solo">Explore or practice alone<small>Wander, find hidden critters, or race for the stars</small></button>
       <button type="button" id="daily">World of the day<small>The same island for everybody today</small></button>
     </div>
     <div class="error" id="error" role="alert"></div>
   </form>
-  <div id="cast"><div class="row"><button type="button" id="prev" aria-label="Previous character">‹</button><h2 id="kind"></h2><button type="button" id="next" aria-label="Next character">›</button></div></div>
+  <div id="cast"><div class="row"><button type="button" id="prev" aria-label="Previous character">‹</button><h2 id="kind"></h2><button type="button" id="next" aria-label="Next character">›</button></div><div id="knack" class="knack"></div></div>
 </div>
 <div id="menu" hidden>
   <div class="panel">
@@ -111,23 +126,24 @@
       <div id="after" hidden><div id="results"></div><canvas id="replay" aria-label="The round again, from above"></canvas></div>
       <div id="invite"><h2>Room <span id="roomcode"></span></h2><p style="margin:4px 0 10px">Send this link. Friends open it and press Join.</p><div class="row"><input id="link" readonly aria-label="Invite link" /><button id="copy" style="flex:0 0 130px">Copy link</button></div></div>
       <div id="hostbox" style="display:grid;gap:16px">
-        <div class="modes"><button id="mhide">Hide and Seek<small>Cross the island, hide well, and outlast the clock.</small></button><button id="mtag">Tag<small>A ring around one landmark. Get rid of “it”. Needs two players.</small></button></div>
+        <div class="modes"><button id="mhide">Hide and Seek<small>Cross the island, hide well, and outlast the clock. One to eight players.</small></button><button id="mstars">Star Hunt<small>Twelve stars come down around the campfire. Climb, glide and swim to them all. One to eight.</small></button><button id="msardines">Sardines<small>One hides and everyone looks. Find them, and squeeze in too. Three to eight.</small></button><button id="mtag">Tag<small>A ring around the campfire. Get rid of “it”. Two to eight.</small></button></div>
         <div class="row" id="thide"><label>Time to hide <select id="hidet"><option value="60">1 minute</option><option value="120">2 minutes</option><option value="180">3 minutes</option><option value="300">5 minutes</option></select></label><label>Time to seek <select id="seekt"><option value="300">5 minutes</option><option value="600">10 minutes</option><option value="900">15 minutes</option><option value="1500">25 minutes</option><option value="0">No limit</option></select></label></div>
         <div class="row" id="ttag"><label>Length <select id="tagt"><option value="120">2 minutes</option><option value="240">4 minutes</option><option value="480">8 minutes</option></select></label></div>
-        <label class="check"><input type="checkbox" id="stay" /> Stay on this island between rounds</label>
-        <button id="start" class="go" style="justify-self:start;padding:13px 26px;font-size:17px">Start a round</button>
+        <label class="check"><input type="checkbox" id="even" /> Everyone moves the same, whatever their character</label>
+        <div class="row" style="justify-content:start"><button id="start" class="go" style="flex:0 1 auto;padding:13px 26px;font-size:17px">Start a round</button><button id="fresh" style="flex:0 1 auto;padding:13px 20px">Start on a new island</button></div>
       </div>
       <p id="waiting">The host starts the round. Explore while you wait.</p>
       <button id="end" style="justify-self:start">End this round</button>
     </section>
-    <section data-page="you" hidden><h2>Character</h2><p>Everyone moves the same way. Pick whoever you like.</p><div id="kinds"></div><h2>Hats</h2><div id="hats"></div></section>
-    <section data-page="lands" hidden><h2>Worlds</h2><p id="worldnote"></p><div class="row" id="newrow"><label>Name an island to grow it <input id="seed" maxlength="24" /></label><button id="apply" style="flex:0 0 190px">Grow a surprise island</button></div><div id="worlds"></div></section>
-    <section data-page="how" hidden><h2>How to play</h2>
+    <section data-page="you" hidden><h2>Character</h2><p>Each one is better at something. Change whenever you like, even in the middle of a round.</p><div id="kinds"></div><div id="knack2" class="knack" style="width:min(420px,100%)"></div><h2>Hats</h2><div id="hats"></div></section>
+    <section data-page="lands" hidden><h2>Worlds</h2><p id="worldnote"></p><button id="shareit" style="justify-self:start">Share this island</button><div class="row" id="newrow"><label>Name an island to grow it <input id="seed" maxlength="24" /></label><button id="apply" style="flex:0 0 190px">Grow a surprise island</button></div><div id="worlds"></div></section>
+    <section data-page="how" hidden><h2>Controls</h2><div class="tabs" id="devices"><button data-kind="keys">Keyboard and mouse</button><button data-kind="pad">Controller</button><button data-kind="touch">Touch</button></div><div id="controls"></div>
+      <h2>How to play</h2>
       <p>Hiders get time to travel, then settle in. Where you are when the seekers set out becomes your den. Leave it and birds fly up for everyone to see, except once a round, when you can slip away. Stay hidden until time runs out and you win.</p>
       <p>Seekers carry a wisp that warms as they get closer. The map shows a rumour, a circle that slowly closes in. Find everyone to win. Anyone found joins the search.</p>
-      <dl><dt><kbd>W A S D</kbd></dt><dd>Move. Walk into a wall or tree to climb it, and into a rope to take hold.</dd><dt><kbd>Space</kbd></dt><dd>Jump. Hold it in the air to glide. Hold it while hidden to peek.</dd><dt><kbd>E</kbd></dt><dd>Curl up and hide, or pick up a crate or barrel to hide under.</dd><dt><kbd>Click</kbd></dt><dd>Throw an acorn to mislead, set down what you carry, or lunge in Tag.</dd><dt><kbd>Q</kbd></dt><dd>Slip away to a new hiding place, once a round.</dd><dt><kbd>1 2 3</kbd></dt><dd>Use a charm. They glow in hard-to-reach places.</dd><dt><kbd>M</kbd></dt><dd>Open the map.</dd></dl>
-      <dl><dt>Frost</dt><dd>Hiders: the wisp cannot feel you for a while. For seekers it is an Ember, which shrinks the rumour.</dd><dt>Echo</dt><dd>Hiders: a false trail far from you. For seekers it is an Owl, which looks towards the nearest hider.</dd><dt>Feather</dt><dd>Hiders: one more chance to slip away. For seekers it is a Gust, which throws you into the sky.</dd></dl></section>
-    <section data-page="set" hidden><h2>Settings</h2><label>Picture <select id="quality"><option value="0">Fast</option><option value="1">Balanced</option><option value="2">Best</option></select></label><label>Mouse speed <input type="range" id="sens" min="0.3" max="2.5" step="0.1" /></label><label>Volume <input type="range" id="vol" min="0" max="1" step="0.05" /></label></section>
+      <dl><dt>Frost</dt><dd>Hiders: the wisp cannot feel you for a while. For seekers it is an Ember, which shrinks the rumour.</dd><dt>Echo</dt><dd>Hiders: a false trail far from you. For seekers it is an Owl, which looks towards the nearest hider.</dd><dt>Feather</dt><dd>Hiders: one more chance to slip away. For seekers it is a Gust, which throws you into the sky.</dd></dl>
+      <p>Rounds follow on from wherever you are. Between them, everybody meets at the nearest campfire. Sit there a moment and you tire half as fast for two minutes. Campfires you have found are on your map, and you can travel between them.</p></section>
+    <section data-page="set" hidden><h2>Settings</h2><label>Picture <select id="quality"><option value="auto">Automatic, to suit this device</option><option value="0">Fast</option><option value="1">Balanced</option><option value="2">Best</option></select></label><label id="rumblebox" class="check" hidden><input type="checkbox" id="rumble" /> Rumble</label><p id="padnote"></p><label>Look speed <input type="range" id="sens" min="0.3" max="2.5" step="0.1" /></label><label>Volume <input type="range" id="vol" min="0" max="1" step="0.05" /></label></section>
   </div>
 </div>
 <div id="loading"><h2>Growing an island</h2><div><i></i></div></div>

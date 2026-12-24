@@ -4,6 +4,8 @@ import { createBody, step, DT } from "../shared/controller.js";
 import { doorway, rungs } from "../shared/things.js";
 import { Room, within, DEN, SLIP, HEAT, FROST } from "../shared/room.js";
 import { makeWorld } from "../shared/world.js";
+import { starfield } from "../shared/extras.js";
+import { tune, CAST } from "../shared/cast.js";
 const amber = makeWorld("Amber"), moss = makeWorld("Moss"), grow = (s) => (s === "Amber" ? amber : moss);
 function table(n, opts = {}) {
   const box = {}, room = new Room((id, m) => (box[id] ||= []).push(structuredClone(m)), { seed: "Amber", world: amber, grow, rng: (() => { let k = 7; return () => (k = (k * 16807) % 2147483647) / 2147483647; })(), ...opts });
@@ -12,7 +14,7 @@ function table(n, opts = {}) {
   const put = (p, s) => { p.s = { ...p.s, ...s }; p.moved = room.time; };
   return { room, box, run, of, clear, put, P: (i) => room.players.get("p" + i) };
 }
-const quick = (t, more = {}) => { t.room.receive("p0", { type: "settings", hide: 10, seek: 300, stay: true, ...more }); t.room.receive("p0", { type: "start" }); };
+const quick = (t, more = {}) => { t.room.receive("p0", { type: "settings", hide: 10, seek: 300, ...more }); t.room.receive("p0", { type: "start" }); };
 const flat = (() => { for (let i = 0; i < amber.h.length; i += 97) { const x = (i % 513) * 2 - 512, z = Math.floor(i / 513) * 2 - 512, y = amber.height(x, z); if (Math.hypot(x, z) < 350 && y > 5 && amber.water(x, z) < y && amber.col.slope(x, z)[1] > 0.99 && amber.grassAt(x, z) < 0.6 && [0, 5, 10, 15, 20, 25, 30].every((d) => amber.col.slope(x + d, z)[1] > 0.96 && !amber.col.touches(x + d, amber.height(x + d, z) + 1, z, 0.8) && amber.grassAt(x + d, z) < 0.6)) return (d) => ({ x: x + d, y: amber.height(x + d, z), z }); } })();
 
 test("a round: hide, seek, outlast the clock and the hiders win", () => {
@@ -22,12 +24,12 @@ test("a round: hide, seek, outlast the clock and the hiders win", () => {
   t.put(t.P(0), flat(0)); t.run(301);
   const r = t.of("p1", "results")[0]; assert.equal(r.side, "hiders"); assert.match(r.why, /never found/);
 });
-test("the seeker is told nothing while hiders travel, and is brought back to start", () => {
+test("the seeker is told nothing while hiders travel, and nobody is thrown back when the search begins", () => {
   const t = table(2); quick(t); t.clear();
   t.put(t.P(1), flat(4)); t.put(t.P(0), flat(0)); t.run(3);
-  assert.ok(t.of("p0", "snap").every((m) => m.p.length === 0)); assert.ok(t.of("p1", "snap").every((m) => m.p.length === 0));
-  t.run(8); assert.equal(t.room.phase, "seek"); assert.equal(t.of("p0", "place").length, 1);
-  assert.ok(Math.hypot(t.P(0).s.x - amber.spawns[0].x, t.P(0).s.z - amber.spawns[0].z) < 0.1);
+  assert.ok(t.of("p0", "snap").every((m) => m.p.length === 0)); assert.ok(t.of("p1", "snap").every((m) => m.p.length === 1), "hiders do see a seeker coming");
+  const was = [0, 1].map((i) => ({ ...t.P(i).s })); t.run(8); assert.equal(t.room.phase, "seek");
+  for (const i of [0, 1]) { assert.equal(t.of("p" + i, "place").length, 0); assert.equal(t.P(i).s.x, was[i].x); assert.equal(t.P(i).s.z, was[i].z); }
 });
 test("hiders all settled: no need to wait", () => { const t = table(2); quick(t, { hide: 300 }); t.room.receive("p1", { type: "tuck" }); t.run(3); assert.equal(t.room.phase, "seek"); });
 test("a position is only sent to a seeker who could see it", () => {
@@ -86,8 +88,9 @@ test("Tag: contact passes it on, no tagging straight back, least time wins", () 
   t.put(it, flat(12)); t.run(60); const r = t.of("p1", "results")[0]; assert.match(r.why, /least/); assert.equal(r.side, b.id);
 });
 test("Tag needs two", () => { const t = table(1); quick(t, { mode: "tag" }); assert.equal(t.room.phase, "lobby"); assert.equal(t.of("p0", "event", "alone").length, 1); });
-test("a new world loads for everybody before the round begins", () => {
-  const t = table(2); quick(t); t.room.receive("p0", { type: "stop" }); t.room.played = true; t.room.settings.stay = false; t.room.receive("p0", { type: "start" }); assert.equal(t.room.phase, "load"); t.run(2); assert.equal(t.room.phase, "load"); t.room.receive("p0", { type: "ready" }); assert.equal(t.room.phase, "load"); t.room.receive("p1", { type: "ready" }); assert.equal(t.room.phase, "hide"); assert.equal(t.room.world, moss);
+test("another round stays on this island; a new one grows only when the host asks", () => {
+  const t = table(2); quick(t); t.room.receive("p0", { type: "stop" }); t.room.receive("p0", { type: "start" }); assert.equal(t.room.phase, "hide"); assert.equal(t.room.world, amber); t.room.receive("p0", { type: "stop" });
+  t.room.receive("p0", { type: "start", fresh: true }); assert.equal(t.room.phase, "load"); t.run(2); assert.equal(t.room.phase, "load"); t.room.receive("p0", { type: "ready" }); assert.equal(t.room.phase, "load"); t.room.receive("p1", { type: "ready" }); assert.equal(t.room.phase, "hide"); assert.equal(t.room.world, moss);
 });
 test("a player who never finishes loading does not hold everyone up", () => { const t = table(2); t.room.receive("p0", { type: "settings", seed: "Elsewhere" }); t.room.receive("p0", { type: "ready" }); t.run(41); assert.equal(t.room.phase, "lobby"); });
 test("joining late, leaving early", () => { const t = table(2); quick(t); t.run(10.2); t.room.join("late", "Late"); assert.equal(t.room.players.get("late").role, "seeker"); t.room.leave("p1"); assert.equal(t.room.phase, "results"); const u = table(2); quick(u); u.room.leave("p0"); assert.equal(u.room.phase, "results"); });
@@ -117,4 +120,61 @@ test("taking a boat, rowing it and stepping out leaves it afloat where you left 
 test("take the crate from under a stack and the rest comes down", () => {
   const t = table(2); quick(t); const h = t.P(1), top = t.room.items.find((o) => t.room.items.some((q) => q.kind === "crate" && Math.hypot(q.x - o.x, q.z - o.z) < 0.01 && Math.abs(o.y - q.y - 1.065) < 0.01)); assert.ok(top); const low = t.room.items.find((q) => q.kind === "crate" && q !== top && Math.hypot(q.x - top.x, q.z - top.z) < 0.01), y = top.y;
   for (let a = 0; a < 6.3 && h.item == null; a += 0.4) { t.put(h, { x: low.x + Math.sin(a) * 1.1, y: low.y, z: low.z + Math.cos(a) * 1.1, yaw: a + Math.PI }); t.room.receive("p1", { type: "lift" }); if (h.item != null && h.item !== low.id) t.room.receive("p1", { type: "drop" }); } assert.ok(h.item != null); if (h.item === low.id) assert.ok(top.y < y - 0.8, "it fell");
+});
+
+// ---- Rounds follow on ----
+const spotFar = (from, lo, hi) => amber.spots.find((q) => { const d = Math.hypot(q.x - from.x, q.z - from.z); return d > lo && d < hi; });
+test("alone, a new round starts where you stand, with critters around you there", () => {
+  const t = table(1); quick(t); t.run(3.2); const s = spotFar(amber.home, 280, 420); t.put(t.P(0), { x: s.x, y: s.y, z: s.z }); t.room.finish("x"); t.clear(); t.room.receive("p0", { type: "start" });
+  assert.deepEqual(t.of("p0", "start")[0].spawns, {}); assert.equal(t.P(0).s.x, s.x); assert.equal(t.of("p0", "place").length, 0);
+  const seen = new Set(t.room.list("hider").map((h) => `${h.s.x},${h.s.z}`)); for (const h of t.room.list("hider")) { const d = Math.hypot(h.s.x - s.x, h.s.z - s.z); assert.ok(d > 45 && d < 265, `${d}`); }
+  t.run(3.2); t.room.finish("x"); t.room.receive("p0", { type: "start" }); assert.ok(t.room.list("hider").every((h) => !seen.has(`${h.s.x},${h.s.z}`)), "in other places than last time");
+});
+test("the next round begins around the nearest campfire; only somebody far away is brought along", () => {
+  const t = table(3), h = amber.hearths[4]; quick(t); t.run(10.2); const near = { x: h.x + 60, y: 40, z: h.z }; t.put(t.P(0), near); t.put(t.P(1), { x: h.x - 40, y: 30, z: h.z }); const f = amber.hearths.find((q) => Math.hypot(q.x - h.x, q.z - h.z) > 300); t.put(t.P(2), { x: f.x, y: f.y, z: f.z });
+  t.room.finish("x"); assert.equal(t.room.meet, h); assert.equal(t.of("p0", "room").at(-1).meet, 4); t.clear(); t.room.receive("p0", { type: "start" });
+  assert.deepEqual(Object.keys(t.of("p1", "start")[0].spawns), ["p2"]); assert.equal(t.P(0).s.x, near.x); assert.ok(Math.hypot(t.P(2).s.x - h.x, t.P(2).s.z - h.z) < 6);
+});
+test("a round can begin while somebody climbs, rows, carries or is curled up", () => {
+  const t = table(4); quick(t); t.run(10.2); const at = amber.hearths[0], q = t.room.items.find((q) => q.kind === "crate"), b = t.room.items.find((q) => q.kind === "boat");
+  t.put(t.P(0), { x: at.x + 9, y: at.y + 20, z: at.z, mode: "zip" }); t.put(t.P(1), { x: at.x, y: at.y, z: at.z + 9 }); t.P(1).item = q.id; q.by = "p1"; t.put(t.P(2), { x: at.x - 9, y: at.y, z: at.z, h: 0.72 }); t.P(2).tucked = true; t.put(t.P(3), { x: at.x, y: at.y, z: at.z - 9, mode: "row" }); t.P(3).item = b.id; b.by = "p3";
+  const was = [0, 1, 2, 3].map((i) => t.P(i).s.x); t.room.finish("x"); t.room.receive("p0", { type: "start" }); assert.equal(t.room.phase, "hide");
+  for (const i of [0, 1, 2, 3]) assert.equal(t.P(i).s.x, was[i]); assert.equal(t.P(1).item, q.id, "still carrying"); assert.equal(t.of("p1", "you").at(-1).kind, "crate"); assert.equal(t.P(3).item, b.id, "still afloat"); assert.equal(t.P(2).tucked, false);
+});
+test("the end of a round, the pause after it and the lobby move nobody", () => { const t = table(2); quick(t); t.run(10.2); t.put(t.P(0), flat(0)); t.put(t.P(1), flat(30)); t.room.finish("x"); t.clear(); t.run(95); assert.equal(t.room.phase, "lobby"); assert.equal(t.of("p0", "place").length + t.of("p1", "place").length, 0); assert.equal(t.P(1).s.x, flat(30).x); });
+test("a position the referee doubts is believed once it holds, and one stray message never is", () => {
+  const t = table(2); quick(t); t.run(1); const s = { ...t.P(1).s, x: t.P(1).s.x + 300 }; t.room.receive("p1", { type: "state", s }); t.run(0.1); assert.notEqual(t.P(1).s.x, s.x);
+  for (let i = 0; i < 24; i++) { t.room.receive("p1", { type: "state", s }); t.run(0.05); } assert.equal(t.P(1).s.x, s.x);
+});
+test("positions that arrive late are dropped", () => { const t = table(2), p = t.P(1), a = { ...p.s, n: 5 }, b = { ...p.s, x: p.s.x + 1, n: 4 }; t.room.receive("p1", { type: "state", s: a }); t.room.receive("p1", { type: "state", s: b }); assert.equal(p.s.x, a.x); });
+test("a dropped player keeps their place for a while, then leaves", () => {
+  const t = table(3); quick(t); t.run(10.2); t.put(t.P(1), flat(30)); t.put(t.P(0), { ...flat(0), y: 160 }); t.room.lose("p1"); assert.ok(t.of("p0", "room").at(-1).players.find((p) => p.id === "p1").lost); t.run(10); t.clear(); assert.ok(t.room.back("p1")); const w = t.of("p1", "welcome")[0]; assert.ok(w.back); assert.equal(w.spawn.x, flat(30).x); assert.equal(t.P(1).role, "hider");
+  t.room.lose("p1"); t.run(26); assert.equal(t.P(1), undefined); assert.equal(t.room.back("p1"), false);
+});
+test("travel between campfires, only while nothing is under way", () => { const t = table(2); t.room.receive("p1", { type: "travel", to: 3 }); assert.ok(Math.hypot(t.P(1).s.x - amber.hearths[3].x, t.P(1).s.z - amber.hearths[3].z) < 6); assert.equal(t.of("p1", "place").length, 1); for (const to of [-1, 99, "x", null, 1.5]) t.room.receive("p1", { type: "travel", to }); quick(t); t.clear(); t.room.receive("p1", { type: "travel", to: 1 }); assert.equal(t.of("p1", "place").length, 0); });
+
+// ---- The other games ----
+test("star hunt: whoever touches a star has it, and the last one ends it", () => {
+  const t = table(2); t.room.receive("p0", { type: "settings", mode: "stars" }); t.room.receive("p0", { type: "start" }); assert.equal(t.room.phase, "stars"); const list = t.of("p1", "stars").at(-1).list; assert.ok(list.length >= 8); assert.deepEqual(starfield(amber, t.room.meet).map((q) => q.x), list.map((q) => q[0]));
+  list.forEach((q, i) => { t.put(t.P(i < 2 ? 0 : 1), { x: q[0], y: q[1] - 0.75, z: q[2] }); t.run(0.1); }); assert.equal(t.room.phase, "results"); const r = t.of("p0", "results")[0]; assert.match(r.why, /P1 found the most/); assert.equal(r.players[0].stars, 2);
+});
+test("star hunt alone: found them all, and the clock says how long", () => { const t = table(1); t.room.receive("p0", { type: "settings", mode: "stars" }); t.room.receive("p0", { type: "start" }); assert.equal(t.room.list("hider").length, 0); t.run(20); for (const q of t.room.stars) { t.put(t.P(0), { x: q.x, y: q.y - 0.75, z: q.z }); t.run(0.1); } const r = t.of("p0", "results")[0]; assert.equal(r.why, "Every star found"); assert.ok(r.took > 20 && r.took < 23); });
+test("sardines: one hides, finders squeeze in, the last one out ends it", () => {
+  const t = table(4); quick(t, { mode: "sardines" }); assert.equal(t.room.list("hider").length, 1); assert.equal(t.room.list("seeker").length, 3); const h = t.room.list("hider")[0], [a, b, c] = t.room.list("seeker"); t.put(h, flat(0)); [a, b, c].forEach((p) => t.put(p, { ...flat(25), y: 160 })); t.run(10.2); assert.equal(t.room.phase, "seek"); t.clear();
+  t.put(a, flat(1)); t.run(0.3); assert.equal(a.role, "hider"); assert.equal(t.room.phase, "seek"); assert.equal(t.of(b.id, "event", "squeezed").length, 1); assert.ok(!JSON.stringify(t.of(b.id, "event", "squeezed")).includes('"x"'), "nobody is told where"); t.put(b, flat(1.4)); t.run(0.3); assert.equal(b.role, "hider"); t.put(c, flat(2.2)); t.run(1); assert.equal(t.room.phase, "results"); const r = t.of(a.id, "results")[0]; assert.match(r.why, new RegExp(`${c.name} was the last`)); assert.deepEqual([a, b, c].map((p) => p.place), [1, 2, 3]);
+});
+test("sardines needs three", () => { const t = table(2); quick(t, { mode: "sardines" }); assert.equal(t.room.phase, "lobby"); assert.equal(t.of("p0", "event", "alone")[0].need, 3); });
+test("eight play every game, and the referee has time to spare", () => {
+  for (const mode of ["hide", "tag", "stars", "sardines"]) { const t = table(8); quick(t, { mode }); t.run(11); for (let i = 0; i < 8; i++) t.put(t.P(i), flat(i * 3)); const c = process.cpuUsage(); t.run(20); const ms = (process.cpuUsage(c).user / 1000) / 400; assert.ok(ms < 4, `${mode} ${ms.toFixed(2)} ms a tick`); t.room.join("p8", "Ninth"); assert.equal(t.of("p8", "full").length, 1); const big = Math.max(...t.of("p0", "snap").map((m) => JSON.stringify(m).length)); assert.ok(big < 1200, `${big}`); }
+});
+
+// ---- Under water, and who can do what ----
+test("duck under the lily pads: hidden from above, with bubbles unless you are a frog", () => {
+  const t = table(2); quick(t); t.run(10.2); const q = amber.lilies[0], h = t.P(1); h.slip = 1e9; h.den = null; t.put(h, { x: q.x, y: q.y - 0.86, z: q.z, mode: "swim" }); t.put(t.P(0), { x: q.x + 12, y: q.y + 4, z: q.z }); t.clear(); t.run(0.2); assert.ok(t.of("p0", "snap").some((m) => m.p.length));
+  t.room.receive("p1", { type: "tuck" }); assert.ok(h.tucked); assert.ok(h.s.y <= q.y - 1.2); t.clear(); t.run(9); assert.ok(t.of("p0", "snap").every((m) => !m.p.length)); assert.ok(t.of("p0", "event", "noise").some((e) => e.of === "bubbles")); h.kind = 5; t.clear(); t.run(20); assert.equal(t.of("p0", "event", "noise").length, 0);
+  t.room.receive("p1", { type: "untuck" }); t.put(h, { x: q.x + 30, y: q.y - 0.86, z: q.z, mode: "swim" }); t.room.receive("p1", { type: "tuck" }); assert.ok(!h.tucked, "not in open water");
+});
+test("everyone is best at something, and the host can switch that off", () => {
+  const base = tune(-1); for (const [i, c] of CAST.entries()) { const T = tune(i), up = Object.values(c.tune).length > 0; assert.ok(up && c.good && c.weak && c.bars.length === 5); const E = tune(i, { even: true }); assert.equal(E.jump, tune(0, { even: true }).jump); assert.equal(E.sprint, tune(1, { even: true }).sprint); assert.ok(T.sprint > 8 && T.sprint < 10.6, c.name); }
+  assert.ok(tune(3, { carry: true }).sprint > tune(1, { carry: true }).sprint); assert.ok(base);
 });

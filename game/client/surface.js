@@ -71,7 +71,9 @@ const STONE = 128, SOLID = `
     return .17 + .42 * a.x + .2 * b.x + .24 * g + .08 * r - .2 * a.y * smoothstep(.42, .6, g) - .06 * b.y - .07 * pit + .05 * (fb(u, 40., 2) - .5);
   }
   void main() { vec3 u = vec3(v, slice); float e = .75 / ${STONE}., h = stone(u); vec3 g = vec3(stone(u + vec3(e, 0., 0.)) - stone(u - vec3(e, 0., 0.)), stone(u + vec3(0., e, 0.)) - stone(u - vec3(0., e, 0.)), stone(u + vec3(0., 0., e)) - stone(u - vec3(0., 0., e))) / (2. * e); gl_FragColor = vec4(clamp(g * .07 + .5, 0., 1.), clamp(h, 0., 1.)); }`;
-let baked = null;
+let baked = null, painted = null;
+// After the graphics card has forgotten everything, paint it all again
+export const forget = () => (baked = painted = null);
 export const skins = { A: { value: null }, B: { value: null }, S: { value: null } };
 function bakeStone(gl) {
   const t = new THREE.WebGL3DRenderTarget(STONE, STONE, STONE, { depthBuffer: false }), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), scene = new THREE.Scene(), was = gl.getRenderTarget();
@@ -81,7 +83,7 @@ function bakeStone(gl) {
   gl.setRenderTarget(was); m.geometry.dispose(); mat.dispose(); skins.S.value = t.texture;
 }
 export function bakeSkins(gl, size = 1024) {
-  if (!skins.S.value) bakeStone(gl);
+  if (gl !== painted) (painted = gl), bakeStone(gl);
   if (baked?.size === size) return;
   baked?.targets.forEach((t) => t.dispose());
   const make = () => { const t = new THREE.WebGLArrayRenderTarget(size, size, 16, { depthBuffer: false }); Object.assign(t.texture, { wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, anisotropy: 8 }); return t; };
@@ -114,7 +116,11 @@ export const LAY = `
     g = (a.xyz - .5) + (b.yzx - .5) * gb * .75 + (c.zxy - .5) * gc * .5; g -= n * dot(g, n); float h = a.a * .56 + mix(.5, b.a, gb) * .28 + mix(.5, c.a, gc) * .16, k = smoothstep(.26, .6, h);
     Skin s; s.h = h; s.n = -g * 2.4; s.ao = mix(.22, 1., k); s.r = .8 + .16 * (1. - h); float tone = pow(clamp(h * 1.55, 0., 1.4), 1.7); s.c = vec3(.2 + 1.12 * tone) * mix(vec3(.93, .97, 1.03), vec3(1.07, 1., .9), smoothstep(.35, .65, a.a));
     // Lichen: pale crusts on the parts that stand out, and rust where water sits
-    float li = smoothstep(.56, .64, texture(skinS, p / (size * 1.7) + .13).a + (b.a - .5) * .35) * smoothstep(.4, .6, h); s.c = mix(s.c, vec3(1.42, 1.4, 1.2) * (.55 + .7 * c.a), li * .6); float o = smoothstep(.6, .68, texture(skinS, p.yxz / (size * 1.2) + .61).a + (c.a - .5) * .3); s.c = mix(s.c, s.c * vec3(1.35, .98, .6), o * .5); return s;
+    
+    #ifndef LITE
+    float li = smoothstep(.56, .64, texture(skinS, p / (size * 1.7) + .13).a + (b.a - .5) * .35) * smoothstep(.4, .6, h); s.c = mix(s.c, vec3(1.42, 1.4, 1.2) * (.55 + .7 * c.a), li * .6); float o = smoothstep(.6, .68, texture(skinS, p.yxz / (size * 1.2) + .61).a + (c.a - .5) * .3); s.c = mix(s.c, s.c * vec3(1.35, .98, .6), o * .5);
+    #endif
+    return s;
   }
   // Let the higher surface win where two meet, the way soil shows between grass
   float meet(float ha, float hb, float t) { return clamp((hb + t * 2. - 1. - ha) * 3.2 + t, 0., 1.) * smoothstep(0., .08, t); }`;

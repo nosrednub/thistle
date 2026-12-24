@@ -1,11 +1,13 @@
 import * as THREE from "three";
-import { createBody, step, DT, TUNE } from "../shared/controller.js";
-import { growWorld, newSeed, VERSION, REGIONS } from "../shared/world.js";
-import { DEN, ARM_RANGE, CHARMS } from "../shared/room.js";
+import { createBody, step, DT } from "../shared/controller.js";
+import { growWorld, newSeed, fingerprint, VERSION } from "../shared/world.js";
+import { tune, who, STATS } from "../shared/cast.js";
+import { DEN, ARM_RANGE, CHARMS, MODES } from "../shared/room.js";
 import { within, lodge, shelter, rungs, leaning, pushing, shutting, facing as facingDoor, SWING } from "../shared/things.js";
 import { Rabbit, SPECIES, coat } from "./rabbit.js";
 import { Stage, propObject, oar, CHARM } from "./view.js";
-import { Input } from "./input.js";
+import { Input, step as walk, press } from "./input.js";
+import { controls } from "./controls.js";
 import { Chart, Replay, whole } from "./map.js";
 import { Lessons } from "./lessons.js";
 import * as net from "./net.js";
@@ -15,6 +17,7 @@ import { HATS, hat, has, stats, earn, wear, become } from "./looks.js";
 const $ = (id) => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), damp = (r, dt) => 1 - Math.exp(-r * dt), { hypot } = Math;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), el = (tag, more = {}, ...kids) => { const e = Object.assign(document.createElement(tag), more); e.append(...kids); return e; };
 const stage = new Stage($("c")), input = new Input($("c")), params = new URLSearchParams(location.search);
+document.body.dataset.input = input.kind;
 
 let link = null, world = null, room = null, myId = null, menuOpen = false, mapOpen = false, chart = null, lessons = null;
 // What I am doing with my paws, and what the referee says I have.
@@ -25,29 +28,33 @@ let body = createBody({ x: 0, y: 0, z: 0 }), prev = { x: 0, y: 0, z: 0, yaw: 0 }
 let camYaw = 0, camPitch = 0.22, camDist = 4.3, pivot = new THREE.Vector3(), lastLook = 0, dip = 0, clockEnd = null, lastTick = 0;
 let photoIn = 0, trip = new THREE.Vector3(), quiet = 0, rise = 0, blocked = false, mine = null, lungeT = 0, here = "", hereT = 0;
 const others = new Map(), snaps = [], marks = [];
-const me = () => room?.players.find((p) => p.id === myId), role = () => me()?.role, playing = () => ["hide", "seek", "tag"].includes(room?.phase);
+const me = () => room?.players.find((p) => p.id === myId), role = () => me()?.role, playing = () => ["hide", "seek", "tag", "stars"].includes(room?.phase), idle = () => ["lobby", "results"].includes(room?.phase), people = () => room.players.filter((p) => !p.bot).length;
+// The campfires found on this island, the stars in the sky, what I am doing for fun, and how rested I am.
+let fires = new Set([0]), sky = [], emote = 0, emoteT = 0, warmT = 0, rested = 0, count = 0, home = null;
 
 // ---- Growing worlds --------------------------------------------------------------------
 // Built a slice at a time, so the page never freezes, and shared with the referee when hosting.
 const grown = new Map(), breathe = () => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
 function grow(seed) {
   seed = String(seed);
+  // Once drawn, an island has given up its shapes to the graphics card. To see it again, grow it again.
+  if (grown.get(seed)?.w?.spent && world?.seed !== seed) grown.delete(seed);
   if (!grown.has(seed)) {
-    grown.set(seed, (async () => { const g = growWorld(seed); let t = performance.now(); for (;;) { const q = g.next(); if (q.done) return q.value; $("loading").querySelector("i").style.width = q.value * 100 + "%"; if (performance.now() - t > 12) await breathe(), (t = performance.now()); } })());
+    const p = (async () => { const g = growWorld(seed); let t = performance.now(); for (;;) { const q = g.next(); if (q.done) return q.value; $("loading").querySelector("i").style.width = q.value * 100 + "%"; if (performance.now() - t > 12) await breathe(), (t = performance.now()); } })(); grown.set(seed, p); p.then((w) => (p.w = w));
     for (const k of grown.keys()) if (grown.size > 2 && k !== seed && k !== world?.seed) grown.delete(k);
   }
   return grown.get(seed);
 }
-async function loadWorld(seed) {
+async function loadWorld(seed, again = false) {
   seed = String(seed);
-  if (world?.seed === seed) return;
+  if (world?.seed === seed && !again) return;
   $("loading").querySelector("h2").textContent = `Growing ${seed}`;
   $("loading").hidden = false;
   await new Promise((r) => setTimeout(r, 30));
   const w = await grow(seed);
   for (const q of items.values()) q.mesh.removeFromParent();
-  items = new Map(); flights = []; shakes = []; rumours = []; birds = []; pin = null; taken = "";
-  world = w; chart = null;
+  items = new Map(); flights = []; shakes = []; rumours = []; birds = []; pin = null; taken = ""; fires = new Set([0]); night(); emote = 0;
+  world = w; chart = null; title.at = null; for (const k of grown.keys()) if (k !== seed) grown.delete(k); // let the last island go
   stage.load(w);
   chart = new Chart(w);
   layout([]);
@@ -75,7 +82,7 @@ let doorT = 0, doorWas = null;
 function doors(wx, wz) {
   const w = hypot(wx, wz); if (w < 0.3 || tucked || !["ground", "air", "slide"].includes(body.mode)) return;
   const q = pushing(body, wx / w, wz / w, items.values()); if (!q || (q === doorWas && now < doorT)) return;
-  doorWas = q; doorT = now + 0.9; pushState(); link.send({ type: "door", id: q.id });
+  doorWas = q; doorT = now + 0.9; act_({ type: "door", id: q.id });
   if (!q.open) arrange([{ id: q.id, kind: "door", open: facingDoor(q, body).off > 0 ? 1 : -1 }]);
 }
 function drawItems(dt) {
@@ -116,13 +123,26 @@ const KEEP = 24, WORLDS = `hs.worlds.${VERSION}`;
 const visited = () => { try { return JSON.parse(localStorage[WORLDS] || "[]"); } catch { return []; } };
 function remember(photo) {
   const old = visited(), was = old.find((q) => q.seed === world.seed);
-  try { localStorage[WORLDS] = JSON.stringify([{ seed: world.seed, theme: world.mood.name, photo: photo || was?.photo }, ...old.filter((q) => q !== was)].slice(0, KEEP)); } catch {}
+  keep([{ seed: world.seed, theme: world.mood.name, photo: photo || was?.photo, love: was?.love }, ...old.filter((q) => q !== was)]);
+}
+// The last two dozen, and every one you gave a heart. If the browser is full, older pictures go first.
+function keep(list) {
+  let n = 0; list = list.filter((q) => q.love || n++ < KEEP);
+  for (let cut = list.length; cut >= 0; cut -= 6) try { localStorage[WORLDS] = JSON.stringify(list.map((q, i) => (i < cut ? q : { ...q, photo: undefined }))); return; } catch {}
+}
+const love = (seed) => keep(visited().map((q) => (q.seed === seed ? { ...q, love: !q.love } : q)));
+// A link that takes a friend to this very island
+const linkTo = (seed) => `${location.origin}${location.pathname}?seed=${encodeURIComponent(seed)}&v=${VERSION}`;
+async function share(seed, b) {
+  const url = linkTo(seed), say = b.textContent, done = (t) => { b.textContent = t; setTimeout(() => (b.textContent = say), 1800); };
+  if (input.kind === "touch" && navigator.share) try { return void (await navigator.share({ title: "Thistle", text: `Come and explore ${seed}`, url })); } catch (e) { if (e.name === "AbortError") return; }
+  try { await navigator.clipboard.writeText(url); done("Link copied"); } catch { prompt("Copy this link", url); }
 }
 // Begin by looking out over the lake and the mountains.
 const facing = (s) => ({ ...s, yaw: Math.atan2(world.lake.x - s.x, world.lake.z - s.z) });
 function spawnAt(s) {
   body = createBody(s); prev = { x: s.x, y: s.y, z: s.z, yaw: body.yaw };
-  camYaw = s.yaw ?? camYaw; camPitch = 0.2; blocked = false; pivot.set(s.x, s.y + 1.1, s.z); snaps.length = 0; stage.fresh = true;
+  emote = 0; camYaw = s.yaw ?? camYaw; camPitch = 0.2; blocked = false; pivot.set(s.x, s.y + 1.1, s.z); snaps.length = 0; stage.fresh = true;
 }
 function avatar(p) {
   let o = others.get(p.id);
@@ -147,6 +167,9 @@ const ringMap = round((g) => { g.strokeStyle = "#fff"; g.lineWidth = 9; g.beginP
 function mark(at, color, time = 3.5) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringMap, color, transparent: true, depthTest: false, fog: false })); s.position.set(at.x, at.y + 0.8, at.z); stage.scene.add(s); marks.push({ s, t: 0, time }); }
 // Soft standing light: the Tag ring, the edge of a den, and the beam over a map marker.
 const wall = (color, h) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, h, 72, 1, true).translate(0, h / 2, 0), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { c: { value: new THREE.Color(color) }, a: { value: 0.5 }, h: { value: h } }, vertexShader: "varying float y; void main() { y = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }", fragmentShader: "varying float y; uniform vec3 c; uniform float a, h; void main() { float k = clamp(1. - y / h, 0., 1.); gl_FragColor = vec4(c, a * k * k); }" })); m.visible = false; m.frustumCulled = false; stage.scene.add(m); return m; };
+// A star that has come down: five points, turning, with a glow round it and light above
+const starG = (() => { const s = new THREE.Shape(); for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2 + Math.PI / 2, r = i % 2 ? 0.15 : 0.34; s[i ? "lineTo" : "moveTo"](Math.cos(a) * r, Math.sin(a) * r); } return new THREE.ExtrudeGeometry(s, { depth: 0.07, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.04, bevelSegments: 2 }).translate(0, 0, -0.035); })(), starM = new THREE.MeshStandardMaterial({ color: "#ffdf8a", emissive: "#ffb52e", emissiveIntensity: 1.5, roughness: 0.4 });
+function night(list = []) { for (const q of sky) (q.mesh.removeFromParent(), q.ray.material.dispose(), q.ray.geometry.dispose(), q.ray.removeFromParent()); sky = list.map(([x, y, z, got], i) => { const mesh = new THREE.Group(), g = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: new THREE.Color("#ffc65a").multiplyScalar(2.4), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); g.scale.setScalar(1.9); mesh.add(new THREE.Mesh(starG, starM), g); mesh.position.set(x, y, z); const ray = wall("#ffd27a", 46); ray.position.set(x, y, z); ray.scale.set(0.16, 1, 0.16); ray.material.uniforms.a.value = 0.42; ray.visible = mesh.visible = !got; stage.scene.add(mesh); return { x, y, z, got: !!got, mesh, ray, i }; }); }
 const fence = wall("#ffb84a", 34), denWall = wall("#7fe6d2", 5), beam = wall("#ff8a5c", 170);
 
 // ---- Messages ------------------------------------------------------------------------------
@@ -165,9 +188,10 @@ async function onMessage(m) {
   } else handle(m);
 }
 function handle(m) {
+  if (m.type === "link") return void (m.up ? toast("Back with the others", 2.5) : toast("The connection dropped. Finding the way back…", 30));
   if (m.type === "full" || m.type === "stale") return leave(m.type === "full" ? "That room already has eight players." : "The host is running a different version. Both of you should reload.");
-  if (m.type === "welcome") { spawnAt(facing(m.spawn)); reply = true; }
-  else if (m.type === "world") { remember(); spawnAt(facing(world.spawns[(me()?.color || 0) % 8])); link?.send({ type: "ready" }); toast(`${world.mood.name} on ${world.seed}, ${world.land.lay.toLowerCase()}`, 4); }
+  if (m.type === "welcome") { if (!m.back) spawnAt(facing(m.spawn)); reply = true; if (m.print && m.print !== (world.print ??= fingerprint(world))) toast("This browser grew the island a little differently from the host's. Try the same browser as your friend.", 9); }
+  else if (m.type === "world") { remember(); spawnAt(facing(world.hearths[0].spots[(me()?.color || 0) % 8])); link?.send({ type: "ready" }); toast(`${world.mood.name} on ${world.seed}, ${world.land.lay.toLowerCase()}`, 4); }
   else if (m.type === "room") {
     const was = role(), old = room?.phase; room = m; clockEnd = m.left === null ? null : now + m.left;
     if (reply) (reply = false), link?.send({ type: "ready" });
@@ -175,14 +199,17 @@ function handle(m) {
     if (was === "hider" && role() === "seeker" && m.phase === "seek") toast("Found! Now you are seeking too.");
     if (m.phase === "load") $("loading").hidden = false;
     else if (old === "load") $("loading").hidden = true;
-    if (m.phase !== "seek") rumours = [];
+    if (m.phase !== "seek") rumours = []; if (m.phase !== "stars") night();
+    home = world.hearths[m.meet] || null;
     for (const [id, o] of others) if (!m.players.some((q) => q.id === id)) (drop(o), others.delete(id));
     refresh();
   } else if (m.type === "start") {
-    spawnAt(facing(m.spawns[myId])); stage.wipe(); replay.clear(); birds = []; rumours = []; wisp.heat = 0; wisp.led = 0; closeMap(); closeMenu();
+    if (m.spawns[myId]) spawnAt(facing(m.spawns[myId]));
+    emote = 0; count = 0; stage.wipe(); replay.clear(); birds = []; rumours = []; wisp.heat = 0; wisp.led = 0; closeMap(); closeMenu();
     const r = m.mode === "tag" ? null : role();
-    setTimeout(() => { if (room.phase === "tag") toast(role() === "it" ? "You are it! Catch somebody." : "Run! Stay out of reach.", 4); else if (room.phase === "hide" && !lessons) toast(role() === "hider" ? "Go! Find somewhere nobody would think to look." : room.players.some((p) => p.bot) ? "Three critters are hidden out there." : "They are off to hide. Get to know the land until time is up.", 5); }, 100);
+    setTimeout(() => { if (room.phase === "stars") toast(people() > 1 ? "Twelve stars have come down. Find more than anybody else!" : "Twelve stars have come down around this fire. How fast can you find them all?", 5); else if (room.settings.mode === "sardines" && room.phase === "hide" && people() > 2) toast(role() === "hider" ? "You are the sardine. Hide somewhere with room for everyone." : "Somebody is hiding. When you find them, squeeze in and hide there too.", 6); else if (room.phase === "tag") toast(role() === "it" ? "You are it! Catch somebody." : "Run! Stay out of reach.", 4); else if (room.phase === "hide" && !lessons) toast(role() === "hider" ? "Go! Find somewhere nobody would think to look." : room.players.some((p) => p.bot) ? "Three critters are hidden out there." : "They are off to hide. Get to know the land until time is up.", 5); }, 100);
   } else if (m.type === "place") (spawnAt(facing(m)), closeMap());
+  else if (m.type === "stars") night(m.list);
   else if (m.type === "items") m.all ? layout(m.items) : arrange(m.items);
   else if (m.type === "charms") { [...m.on].forEach((c, i) => c !== taken[i] && stage.world.userData.charm(i, c === "0")); taken = m.on; }
   else if (m.type === "rumours") { if (role() === "seeker" && m.list.some((q) => { const o = rumours.find((r) => r.id === q.id); return !o || o.r !== q.r; }) && rumours.length) toast("The rumour closes in. Check your map.", 2.6), sound.play("page"); rumours = m.list; }
@@ -195,7 +222,7 @@ function handle(m) {
     if (m.tucked && !tucked) (free = false), sound.play("grab");
     (carry = m.kind), (tucked = m.tucked); mineNow = { ...m, slip: m.slip ? now + m.slip : 0, frost: m.frost ? now + m.frost : 0 };
     if (tucked) { if (body.mode !== "climb") (body.mode = "ground"), (body.h = 0.72); if (!carry) (body.vx = body.vy = body.vz = 0), Object.assign(body, { x: m.x, y: m.y, z: m.z }), Object.assign(prev, { x: m.x, y: m.y, z: m.z }); }
-  } else if (m.type === "snap") { snaps.push(m); if (snaps.length > 40) snaps.shift(); if (Math.abs(m.t - 0.12 - playT) > 0.5) playT = m.t - 0.12; }
+  } else if (m.type === "snap") { if (snaps.length && m.t <= snaps.at(-1).t) { if (snaps.at(-1).t - m.t < 2) return; snaps.length = 0; } m.p = m.p.map((q) => ({ h: 1.25, vx: 0, vy: 0, vz: 0, nx: 0, ny: 0, nz: 0, l: false, pk: false, e: 0, ...q })); snaps.push(m); if (snaps.length > 40) snaps.shift(); if (Math.abs(m.t - 0.12 - playT) > 0.5) playT = m.t - 0.12; }
   else if (m.type === "event") onEvent(m);
   else if (m.type === "results") { results(m); toast(m.why, 4); sound.play("found"); setTimeout(() => room?.phase === "results" && (closeMap(), openMenu("game")), 2600); }
 }
@@ -206,19 +233,21 @@ const WARM = ["Cold", "Cool", "Mild", "Warm", "Hot", "Very hot", "Burning"], HEA
 function onEvent(e) {
   const r = role(), near = hypot(e.x - body.x, e.z - body.z) < 5;
   if (e.kind === "release") { const solo = room.players.some((p) => p.bot); toast(r === "seeker" ? (solo ? "Follow your wisp. It warms as you get close." : "Seek! Your wisp warms as you get close. Your map has a rumour.") : `The seekers are coming. This is your den. Stay within ${DEN} metres of it.`, 5.5); sound.play("release"); if (r === "seeker") mineNow.slips = 0; }
-  else if (e.kind === "found") (toast(e.id === myId ? "You were found" : `${e.name} was found`), sound.play("found"), mark(e, "#ffd257", 6), e.by === myId && earned({ found: 1 }));
-  else if (e.kind === "tagged") (toast(e.id === myId ? "You are it!" : e.by === myId ? `Tagged ${e.name}!` : `${e.name} is it`, 2), sound.play("tagged"), stage.puff(e, 16, { color: 0xffd68a, up: 2, size: 0.2, y: 0.8 }));
+  else if (e.kind === "star") { const q = sky[e.i]; if (q) { q.got = true; q.mesh.visible = q.ray.visible = false; stage.puff(q, 26, { color: 0xffd77a, up: 2.4, out: 2.2, size: 0.2, fall: 0.2, life: 1, y: 0, fade: 0.9 }); } if (e.id === myId) { count++; sound.play("star"); input.rumble(0.3, 0.7, 140); earned({ stars: 1 }); } else sound.play("star", q); if (e.left) toast(e.id === myId ? `A star! ${e.left} left` : `${e.name} found a star. ${e.left} left`, 1.8); }
+  else if (e.kind === "squeezed") { sound.play("found"); toast(e.id === myId ? (e.left ? "Found them! Now squeeze in and stay hidden." : "Found them, last of all") : `${e.name} has gone quiet. ${e.left} still looking.`, 4); }
+  else if (e.kind === "found") (input.rumble(0.7, 0.7, 260), toast(e.id === myId ? "You were found" : `${e.name} was found`), sound.play("found"), mark(e, "#ffd257", 6), e.by === myId && earned({ found: 1 }));
+  else if (e.kind === "tagged") ([e.id, e.by].includes(myId) && input.rumble(0.9, 0.6, 220), toast(e.id === myId ? "You are it!" : e.by === myId ? `Tagged ${e.name}!` : `${e.name} is it`, 2), sound.play("tagged"), stage.puff(e, 16, { color: 0xffd68a, up: 2, size: 0.2, y: 0.8 }));
   else if (e.kind === "birds") { stage.flock(e); sound.play("birds", e, 1, 420); birds.push({ x: e.x, z: e.z, till: now + 25 }); if (r === "hider" && near) toast("You broke cover. The birds told everyone where.", 4); else (mark(e, "#ffffff", 9), toast("Birds! Somebody broke cover.", 3.5)); }
   else if (e.kind === "slip") (toast(`${e.name} has slipped away. The rumour is lost.`, 4), sound.play("slip"));
   else if (e.kind === "settled") toast("This is your new den", 3);
-  else if (e.kind === "charm") { const [a, b] = CHARMS[e.of]; toast(`${r === "seeker" ? b : a}! Press ${1 + Object.keys(CHARMS).indexOf(e.of)} to use it.`, 3.5); sound.play("charm"); stage.puff(body, 20, { color: CHARM[e.of], up: 1.8, out: 1.6, size: 0.2, fall: 0, life: 1, y: 0.6, fade: 0.9 }); earned({ charms: 1 }); }
+  else if (e.kind === "charm") { const [a, b] = CHARMS[e.of]; toast(`${r === "seeker" ? b : a}! ${input.kind === "touch" ? "Tap it" : `Press ${input.names["c" + (1 + Object.keys(CHARMS).indexOf(e.of))]}`} to use it.`, 3.5); sound.play("charm"); stage.puff(body, 20, { color: CHARM[e.of], up: 1.8, out: 1.6, size: 0.2, fall: 0, life: 1, y: 0.6, fade: 0.9 }); earned({ charms: 1 }); }
   else if (e.kind === "used") used(e);
-  else if (e.kind === "alone") toast("Tag needs at least two players. Open a room and send a friend the link.", 4);
-  else if (e.kind === "noise") { if (e.of === "door") return void (r === "seeker" && mark(e, "#fff3cf", 1.8)); sound.play(e.of === "acorn" ? "acorn" : "rustle", e, 1, 60); stage.puff(e, 7, { color: 0x7f9a4a, up: 1.8, size: 0.13, y: 0.5, fade: 0.9 }); shakes.push({ x: e.x, y: e.y, z: e.z, vx: 7, vz: 0, till: now + 0.9 }); if (r === "seeker") mark(e, "#fff3cf", 1.8); }
+  else if (e.kind === "alone") toast(`That game needs at least ${e.need === 3 ? "three" : "two"} players. Open a room and send your friends the link.`, 4);
+  else if (e.kind === "noise") { if (e.of === "bubbles") { stage.puff({ ...e, y: e.y }, 8, { color: 0xe4f6ff, up: 0.5, out: 0.5, size: 0.12, fall: 0, life: 0.9, y: 0.03, fade: 0.8 }); return sound.play("bubbles", e, 1, 26); } if (e.of === "door") return void (r === "seeker" && mark(e, "#fff3cf", 1.8)); sound.play(e.of === "acorn" ? "acorn" : "rustle", e, 1, 60); stage.puff(e, 7, { color: 0x7f9a4a, up: 1.8, size: 0.13, y: 0.5, fade: 0.9 }); shakes.push({ x: e.x, y: e.y, z: e.z, vx: 7, vz: 0, till: now + 0.9 }); if (r === "seeker") mark(e, "#fff3cf", 1.8); }
   else if (e.kind === "throw") { const q = new THREE.Mesh(acornG, acornM); stage.scene.add(q); flights.push({ q, from: e.from, to: e.to, T: Math.max(0.05, e.time), t: 0 }); sound.play("throw", e.from); }
   else if (e.kind === "noroom") (toast(e.door ? "Somebody is in the way" : "No room to put it down here", 1.6), sound.play("no"));
   else if (e.kind === "sense") {
-    if (e.heat !== wisp.heat || (e.heat === -1) !== wisp.dim) { if (wisp.ever) sound.play(e.heat > wisp.heat ? "warmer" : "colder", null, Math.max(0, e.heat)); if (e.heat === -1) toast("Your wisp has gone dim. Somebody is under frost.", 3); }
+    if (e.heat > wisp.heat && e.heat > 2) input.rumble(0, 0.12 * e.heat, 90); if (e.heat !== wisp.heat || (e.heat === -1) !== wisp.dim) { if (wisp.ever) sound.play(e.heat > wisp.heat ? "warmer" : "colder", null, Math.max(0, e.heat)); if (e.heat === -1) toast("Your wisp has gone dim. Somebody is under frost.", 3); }
     wisp.dim = e.heat === -1; wisp.heat = e.heat; wisp.trend = e.trend; wisp.high = e.high; wisp.pulse = 1; wisp.ever = true;
   }
 }
@@ -227,7 +256,7 @@ function used(e) {
   if (e.seeker) {
     if (e.of === "frost") toast("Ember: the rumour closes in", 3);
     else if (e.of === "echo") (wisp.way = e.way), (wisp.led = now + 9), toast("Owl: your wisp points the way", 3);
-    else { body.mode = "glide"; body.vy = 26; body.rope = null; tucked = false; toast("Gust! Hold Space to glide.", 3); stage.puff(body, 30, { color: 0xe6fbff, up: 6, out: 2, size: 0.4 }); }
+    else { body.mode = "glide"; body.vy = 26; body.rope = null; tucked = false; toast(input.say("Gust! Hold {jump} to glide."), 3); stage.puff(body, 30, { color: 0xe6fbff, up: 6, out: 2, size: 0.4 }); }
   } else toast({ frost: "Frost: no wisp can feel you for a while", echo: "Echo: they will feel you somewhere far away", feather: "Feather: you can slip away once more" }[e.of], 3.5);
 }
 const acornG = new THREE.SphereGeometry(0.075, 8, 6).scale(1, 1.3, 1), acornM = new THREE.MeshStandardMaterial({ color: "#8a5a2c", roughness: 0.6 });
@@ -237,6 +266,8 @@ const clockText = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).pad
 function results(m) {
   const box = $("results"), line = (text, tag = "div") => box.append(el(tag, { textContent: text })), solo = m.players.some((q) => q.where), p = m.players.find((q) => q.id === myId);
   box.innerHTML = ""; line(m.why, "h3");
+  if (m.stars) return starResults(m, line);
+  if (m.squash) { for (const q of [...m.players].sort((a, b) => a.place - b.place)) line(q.place ? `${q.name}: ${["", "first", "second", "third"][q.place] || q.place + "th"} to find them` : q.role === "hider" ? `${q.name}: hid for ${clockText(q.lasted)}` : `${q.name}: still looking`); earned({ rounds: 1 }); return; }
   const won = solo && !m.players.some((q) => q.role === "hider"); let daily = 0;
   if (won) line(`You found all three in ${clockText(m.took)}.`);
   if (m.tag) for (const q of [...m.players].sort((a, b) => a.it - b.it)) line(`${q.name}: it for ${q.it} s`);
@@ -245,18 +276,27 @@ function results(m) {
     const key = `hs.daily.${m.seed}`, old = +localStorage[key] || 0, best = old ? Math.min(old, m.took) : m.took; daily = old ? 0 : 1; localStorage[key] = best;
     line(old && best === old ? `Your best today is ${clockText(old)}.` : old ? "That is your best today!" : "That is your time to beat. Everyone gets this island today.");
     const b = el("button", { textContent: "Copy your time to share" }); b.style.justifySelf = "start";
-    b.onclick = async () => { const text = `Hide & Seekers, ${m.seed.slice(4)}: found all three in ${clockText(best)}. ${location.origin}${location.pathname}?daily`; try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = text; } }; box.append(b);
+    b.onclick = async () => { const text = `Thistle, ${m.seed.slice(4)}: found all three in ${clockText(best)}. ${location.origin}${location.pathname}?daily`; try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = text; } }; box.append(b);
   }
-  if (!solo) line("You are free to roam. Go and see where everyone hid.");
+  if (!solo) line("You are free to roam. Go and see where everyone hid. The next round starts around the campfire nearest to you all.");
   earned({ rounds: 1, won: m.side === "hiders" && p?.role === "hider" ? 1 : 0, daily });
+}
+
+// Each campfire has its own twelve stars, always the same, so there is a time to beat.
+function starResults(m, line) {
+  const alone = m.players.length === 1, p = m.players.find((q) => q.id === myId), all = p?.stars === m.stars;
+  if (!alone) for (const q of [...m.players].sort((a, b) => b.stars - a.stars)) line(`${q.name}: ${q.stars} ${q.stars === 1 ? "star" : "stars"}`);
+  else if (!all) line(`You found ${p?.stars || 0} of ${m.stars}.`);
+  else { const key = `hs.stars.${VERSION}.${m.seed}.${m.fire}`, old = +localStorage[key] || 0, best = old ? Math.min(old, m.took) : m.took; try { localStorage[key] = best; } catch {} line(`All ${m.stars} in ${clockText(m.took)}.`); line(!old ? "That is your time to beat at this fire." : m.took < old ? "Your best yet at this fire!" : `Your best here is ${clockText(old)}.`); }
+  earned({ rounds: 1 });
 }
 
 // ---- Interface ---------------------------------------------------------------------------------
 let toastOff = 0, tab = "game";
 function toast(text, time = 2.6) { $("toast").textContent = text; $("toast").style.opacity = 1; toastOff = now + time; }
 function openMenu(to) { if (!link) return; closeMap(); menuOpen = true; input.active = false; input.down.clear(); document.exitPointerLock?.(); $("menu").hidden = false; show(to || tab); }
-function closeMenu() { menuOpen = false; $("menu").hidden = true; input.active = !!link; if (link && !mapOpen) (input.lock(), $("c").focus()); }
-function show(to) { tab = to; for (const b of $("menu").querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", b.dataset.tab === to); for (const s of $("menu").querySelectorAll("[data-page]")) s.hidden = s.dataset.page !== to; refresh(); }
+function closeMenu() { menuOpen = false; $("menu").hidden = true; input.active = !!link; if (link && !mapOpen) (input.lock(), $("c").focus({ preventScroll: true })); }
+function show(to) { tab = to; for (const b of $("menu").querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", b.dataset.tab === to); for (const s of $("menu").querySelectorAll("[data-page]")) s.hidden = s.dataset.page !== to; if (to === "how") drawControls(); refresh(); }
 $("menu").querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => show(b.dataset.tab)));
 const pressed = (b, on) => (b.setAttribute("aria-pressed", !!on), b);
 function wardrobe() {
@@ -264,73 +304,103 @@ function wardrobe() {
   $("kinds").replaceChildren(...SPECIES.map((q, i) => { const b = pressed(el("button", { textContent: q.name }), s.kind === i); b.onclick = () => pick(i); return b; }));
   $("hats").replaceChildren(...HATS.map((h, i) => { const ok = has(i, s), b = pressed(el("button", { textContent: h.name, disabled: !ok }), s.hat === i); if (!ok) b.append(el("small", { textContent: `${h.how} (${s[h.of]} of ${h.need})` })); b.onclick = () => (wear(i), look()); return b; }));
   $("kind").textContent = SPECIES[s.kind].name;
+  const c = who(s.kind); for (const id of ["knack", "knack2"]) $(id).replaceChildren(el("h3", { textContent: `${c.name}: ${c.knack.toLowerCase()}` }), el("p", { textContent: `${c.good}. ${c.weak}.` }), el("div", { className: "bars" }, ...STATS.flatMap((t, i) => [el("span", { textContent: t }), el("i", { style: `--n:${c.bars[i]}`, title: `${c.bars[i]} of 5` })])));
 }
+let shownFor = null;
+const drawControls = (kind = shownFor || input.kind) => { controls($("controls"), kind, input.brand); for (const b of $("devices").children) pressed(b, b.dataset.kind === kind); };
 const look = () => (link ? link.send({ type: "look", look: stats().hat, kind: stats().kind }) : dress(), wardrobe());
 const pick = (i) => (become((i + SPECIES.length) % SPECIES.length), look());
 function worlds() {
   const can = idleHost();
-  $("worldnote").textContent = can ? "Every round grows a new island. Type any name to visit it, or go back to one you have been to." : "Only the host can change island, between rounds.";
+  $("worldnote").textContent = can ? "Type any name to grow an island, or go back to one you have been to. Hearts are kept for good." : "Only the host can change island, between rounds. You can still share the ones you like.";
   $("newrow").hidden = !can;
-  $("worlds").replaceChildren(...visited().map((q) => { const b = el("button", { disabled: !can || q.seed === world.seed, title: q.seed === world.seed ? "You are here" : `Go back to ${q.seed}` }, el("img", { src: q.photo || "data:,", alt: "" }), el("b", { textContent: q.seed }), el("span", { textContent: q.seed === world.seed ? "You are here" : q.theme })); b.onclick = () => (settings(q.seed), closeMenu()); return b; }));
+  $("worlds").replaceChildren(...visited().map((q) => { const b = el("button", { disabled: !can || q.seed === world.seed, title: q.seed === world.seed ? "You are here" : `Go back to ${q.seed}` }, el("img", { src: q.photo || "data:,", alt: "" }), el("b", { textContent: q.seed }), el("span", { textContent: q.seed === world.seed ? "You are here" : q.theme })); b.onclick = () => (settings(q.seed), closeMenu()); const h = pressed(el("button", { textContent: q.love ? "♥ Kept" : "♡ Keep" }), q.love), l = el("button", { textContent: "Share" }); h.onclick = () => (love(q.seed), worlds()); l.onclick = () => share(q.seed, l); return el("div", { className: "land" }, b, el("div", { className: "row" }, h, l)); }));
 }
 function refresh() {
   if (!room) return;
-  const host = room.host === myId, idle = idleHost(), s = room.settings, humans = room.players.filter((p) => !p.bot).length;
+  const host = room.host === myId, idle = idleHost(), s = room.settings, humans = people();
   $("where").textContent = s.seed;
-  $("hostbox").style.display = idle ? "grid" : "none"; $("waiting").hidden = idle; $("waiting").textContent = ["lobby", "results"].includes(room.phase) ? "The host starts the round. Explore while you wait." : room.phase === "load" ? "Growing the next island." : s.mode === "tag" ? "Tag is under way. Stay inside the ring, and spend as little time as you can being it." : role() === "hider" ? "You are hiding. Where you are when the seekers set out becomes your den. Outlast the clock to win." : `You are seeking, with ${room.players.filter((p) => p.role === "hider").length} still hidden. Follow your wisp, and check the rumours on your map.`; $("end").hidden = !host || idle || room.phase === "load";
-  pressed($("mhide"), s.mode === "hide"); pressed($("mtag"), s.mode === "tag"); $("mtag").disabled = humans < 2; $("thide").hidden = s.mode !== "hide"; $("ttag").hidden = s.mode !== "tag";
-  $("start").textContent = humans < 2 ? (link?.code ? "Start alone, against three critters" : "Hide three critters and search") : "Start a round";
-  $("stay").checked = !!s.stay; $("hidet").value = s.hide; $("seekt").value = s.seek; $("tagt").value = s.tag; $("after").hidden = room.phase !== "results";
+  $("hostbox").style.display = idle ? "grid" : "none"; $("waiting").hidden = idle; $("waiting").textContent = ["lobby", "results"].includes(room.phase) ? `The host starts the round. Explore while you wait. Everyone meets at ${home?.name || "the campfire"}.` : room.phase === "stars" ? "Touch a star to take it. They are marked on your map, and each has a beam of light above it." : room.settings.mode === "sardines" && humans > 2 ? (role() === "hider" ? "Stay hidden while the others look for you." : "Find whoever is hiding, then hide there with them.") : room.phase === "load" ? "Growing the next island." : s.mode === "tag" ? "Tag is under way. Stay inside the ring, and spend as little time as you can being it." : role() === "hider" ? "You are hiding. Where you are when the seekers set out becomes your den. Outlast the clock to win." : `You are seeking, with ${room.players.filter((p) => p.role === "hider").length} still hidden. Follow your wisp, and check the rumours on your map.`; $("end").hidden = !host || idle || room.phase === "load";
+  for (const k in MODES) (pressed($("m" + k), s.mode === k), ($("m" + k).disabled = humans < MODES[k])); $("thide").hidden = !["hide", "sardines"].includes(s.mode); $("ttag").hidden = s.mode !== "tag";
+  $("start").textContent = s.mode === "stars" ? "Bring down the stars" : humans < 2 ? "Hide three critters near me" : room.phase === "results" ? "Another round from here" : "Start a round here";
+  $("even").checked = !!s.even; $("hidet").value = s.hide; $("seekt").value = s.seek; $("tagt").value = s.tag; $("after").hidden = room.phase !== "results";
   $("invite").hidden = !link?.code; if (link?.code) ($("roomcode").textContent = link.code), ($("link").value = `${location.origin}${location.pathname}?room=${link.code}`);
   if (menuOpen && tab === "lands") worlds(); if (menuOpen && tab === "you") wardrobe();
-  const word = { seeker: "seeking", hider: "hiding", found: "found", it: "it!", runner: "", free: "" };
-  $("who").replaceChildren(...room.players.map((p) => { const i = el("i"), r = p.role === "hider" && p.ready ? "settled" : word[p.role]; i.style.background = coat(p.color).scarf; return el("div", {}, i, `${p.name}${p.id === myId ? " (you)" : ""}${r ? ", " + r : ""}${p.score ? ` · ${p.score}` : ""}`); }));
+  const word = { seeker: "seeking", hider: "hiding", found: "found", it: "it!", runner: "", free: "", hunter: "" };
+  $("who").replaceChildren(...room.players.map((p) => { const i = el("i"), r = p.role === "hider" && p.ready ? "settled" : word[p.role]; i.style.background = coat(p.color).scarf; return el("div", {}, i, `${p.name}${p.id === myId ? " (you)" : ""}${p.lost ? ", reconnecting" : r ? ", " + r : ""}${room.phase === "stars" ? `, ${p.stars}` : p.score ? ` · ${p.score}` : ""}`); }));
 }
-const idleHost = () => room?.host === myId && ["lobby", "results"].includes(room.phase);
+const idleHost = () => room?.host === myId && idle();
 let hudKey = "", charmKey = "";
 function hud(dt) {
   const p = me(); if (!p) return;
-  const left = clockEnd === null ? null : Math.max(0, clockEnd - now), hiding = room.players.filter((q) => q.role === "hider").length, seek = room.phase === "seek" && p.role === "seeker", pad = input.pad;
-  $("clock").firstChild.textContent = room.phase === "lobby" ? room.settings.seed : room.phase === "results" ? "Round over" : left === null ? "No limit" : clockText(Math.ceil(left));
-  $("clock").lastChild.textContent = lessons ? "Learning to play" : { load: "", lobby: room.host === myId ? "Explore, or start a round" : "Waiting for the host to start", hide: p.role === "seeker" ? "Scout the land while they hide" : p.ready ? "Settled in" : "Find somewhere to hide", seek: p.role === "seeker" ? `${hiding} still hidden` : mineNow.slip > now ? `Slipping away, ${Math.ceil(mineNow.slip - now)} s left` : mineNow.frost > now ? `Under frost, ${Math.ceil(mineNow.frost - now)} s left` : "Stay hidden", tag: p.role === "it" ? "You are it" : "Stay out of reach", results: "Free to roam" }[room.phase];
+  const left = clockEnd === null ? null : Math.max(0, clockEnd - now), hiding = room.players.filter((q) => q.role === "hider").length, seek = room.phase === "seek" && p.role === "seeker", names = input.names, sardine = room.settings.mode === "sardines" && people() > 2;
+  $("clock").firstChild.textContent = room.phase === "lobby" ? room.settings.seed : room.phase === "results" ? "Round over" : left === null ? "No limit" : room.phase === "stars" && people() < 2 ? clockText(480 - left) : clockText(Math.ceil(left));
+  $("clock").lastChild.textContent = lessons ? "Learning to play" : { load: "", lobby: room.host === myId ? "Explore, or start a round" : "Waiting for the host to start", stars: `${sky.filter((q) => !q.got).length} stars left`, hide: p.role === "seeker" ? (sardine ? "Wait while they hide" : "Scout the land while they hide") : p.ready ? "Settled in" : "Find somewhere to hide", seek: p.role === "seeker" ? (sardine ? `${hiding > 1 ? hiding + " are" : "One is"} hidden` : `${hiding} still hidden`) : mineNow.slip > now ? `Slipping away, ${Math.ceil(mineNow.slip - now)} s left` : mineNow.frost > now ? `Under frost, ${Math.ceil(mineNow.frost - now)} s left` : "Stay hidden", tag: p.role === "it" ? "You are it" : "Stay out of reach", results: "Free to roam" }[room.phase];
   if (left !== null && left < 5.05 && left > 0 && Math.ceil(left) !== lastTick && room.phase !== "results") (lastTick = Math.ceil(left)), sound.play("tick");
   $("warm").hidden = !seek;
   if (seek) { [...$("warm").firstChild.children].forEach((i, k) => (i.style.background = wisp.heat > k ? HEAT[Math.max(1, wisp.heat)] : "")); $("warm").lastChild.textContent = !wisp.ever ? "" : wisp.dim ? "Your wisp feels nothing" : `${WARM[wisp.heat]}${wisp.trend > 0 ? ", warmer than before" : wisp.trend < 0 ? ", colder than before" : ""}${wisp.high > 0 ? ", above you" : wisp.high < 0 ? ", below you" : ""}`; }
   $("stamina").style.opacity = body.stamina < 0.995 && !tucked ? 1 : 0; $("stamina").firstChild.style.width = body.stamina * 100 + "%"; $("stamina").className = body.tired ? "tired" : "";
   // Only what you can do this moment. Everything else is automatic.
   const keys = [], act = actionNow(p), use = useNow(p);
-  if (act) keys.push([pad ? "X" : "E", act.say]);
-  if (use) keys.push([pad ? "Y" : "Click", use.say]);
-  if (p.role === "hider" && room.phase === "seek" && mineNow.slips > 0 && !(mineNow.slip > now)) keys.push([pad ? "LB" : "Q", "Slip away"]);
-  if (tucked) keys.push([pad ? "A" : "Space", "Hold to peek"]); else if (body.mode === "air") keys.push([pad ? "A" : "Space", "Hold to glide"]); else if (body.mode === "climb") keys.push([pad ? "A" : "Space", "Leap"]); else if (body.mode === "zip") keys.push([pad ? "A" : "Space", "Let go"]);
-  if (!lessons) keys.push([pad ? "View" : "M", "Map"]);
-  if (idleHost() && !lessons) keys.push([pad ? "D-pad up" : "Enter", room.phase === "results" ? "Next island" : "Start a round"]);
-  const k = JSON.stringify(keys); if (k !== hudKey) (hudKey = k), ($("keys").innerHTML = keys.map(([a, b]) => `<span><kbd>${a}</kbd>${b}</span>`).join(""));
-  const some = ["hide", "seek"].includes(room.phase) && !(p.role === "seeker" && room.phase === "hide"), ck = some ? JSON.stringify([mineNow.charms, p.role]) : "";
-  if (ck !== charmKey) { charmKey = ck; $("charms").replaceChildren(...(some ? Object.entries(CHARMS).filter(([c]) => mineNow.charms[c]).map(([c, names]) => { const d = el("div"); d.innerHTML = `<kbd>${1 + Object.keys(CHARMS).indexOf(c)}</kbd><b>${names[p.role === "seeker" ? 1 : 0]} <em>${mineNow.charms[c] > 1 ? "×" + mineNow.charms[c] : ""}</em></b>`; d.firstChild.style.background = "#" + CHARM[c].toString(16).padStart(6, "0"); return d; }) : [])); }
+  if (act) keys.push(["act", act.say]);
+  if (use) keys.push(["use", use.say]);
+  if (p.role === "hider" && room.phase === "seek" && mineNow.slips > 0 && !(mineNow.slip > now)) keys.push(["slip", "Slip away"]);
+  if (tucked) keys.push(["jump", "Hold to peek"]); else if (body.mode === "air") keys.push(["jump", "Hold to glide"]); else if (body.mode === "climb") keys.push(["jump", "Leap"]); else if (body.mode === "zip") keys.push(["jump", "Let go"]);
+  if (!lessons) keys.push(["map", idle() ? "Map and travel" : "Map"]);
+  if (idleHost() || lessons) keys.push(["start", lessons ? "Skip this one" : room.phase === "results" ? "Another round" : "Start a round"]);
+  const k = JSON.stringify([keys, names.act, input.kind]); if (k !== hudKey) (hudKey = k), prompts(keys, names);
+  const some = ["hide", "seek"].includes(room.phase) && !(p.role === "seeker" && room.phase === "hide"), ck = some ? JSON.stringify([mineNow.charms, p.role, names.c1]) : "";
+  if (ck !== charmKey) { charmKey = ck; $("charms").replaceChildren(...(some ? Object.entries(CHARMS).filter(([c]) => mineNow.charms[c]).map(([c, names]) => { const d = el("div"); const n = "c" + (1 + Object.keys(CHARMS).indexOf(c)); input.button(d, n); d.innerHTML = `<kbd>${input.kind === "touch" ? "Tap" : input.names[n].replace("D-pad ", "")}</kbd><b>${names[p.role === "seeker" ? 1 : 0]} <em>${mineNow.charms[c] > 1 ? "×" + mineNow.charms[c] : ""}</em></b>`; d.firstChild.style.background = "#" + CHARM[c].toString(16).padStart(6, "0"); return d; }) : [])); }
   // Say where we are, when that changes
   let name = world.regionAt(body.x, body.z).name; for (const q of world.places) if (hypot(q.x - body.x, q.z - body.z) < 34 && Math.abs(q.y - body.y) < 40) name = q.name;
   if (name !== here && (hereT += dt) > 0.8) { here = name; hereT = 0; $("place").textContent = name; }
   if (toastOff && now > toastOff) ($("toast").style.opacity = 0), (toastOff = 0);
 }
+// On glass the two that change are big round buttons; elsewhere they are a line of words.
+function prompts(keys, names) {
+  const glass = input.kind === "touch", find = (k) => keys.find(([a]) => a === k)?.[1] || "";
+  for (const k of ["act", "use", "slip"]) { const b = $("t" + k), t = find(k); b.hidden = !t; b.textContent = t.replace(/ \((\d+)\)/, " $1"); }
+  $("tjump").textContent = { "Hold to peek": "Peek", "Hold to glide": "Glide" }[find("jump")] || find("jump") || "Jump"; $("tstart").hidden = !find("start"); $("tstart").textContent = find("start");
+  $("keys").innerHTML = glass ? "" : keys.map(([a, b]) => `<span><kbd>${names[a]}</kbd>${b}</span>`).join("");
+}
+// ---- Campfires: somewhere to meet, to rest, and to set out from ----------------------------------------
+function hearths(dt) {
+  const q = world.hearths.find((h) => hypot(h.x - body.x, h.z - body.z) < 9 && Math.abs(h.y - body.y) < 4), near = q && hypot(q.x - body.x, q.z - body.z) < 5;
+  if (q && !fires.has(q.id)) { fires.add(q.id); sound.play("lit"); if (!playing()) toast(`You found the campfire at ${q.name}. Between rounds you can travel here from the map.`, 5); }
+  warmT = near && hypot(body.vx, body.vz) < 0.6 ? warmT + dt : 0;
+  if (near) body.stamina = Math.min(1, body.stamina + dt * 0.8);
+  if (warmT > 2.5) { if (rested < now + 60) toast("Warm and rested. For two minutes you tire half as fast.", 3.5), sound.play("lit"); rested = now + 120; }
+  if (q && now > (hearths.t || 0)) { hearths.t = now + 0.14; stage.puff({ x: q.x + (Math.random() - 0.5) * 0.3, y: q.y, z: q.z + (Math.random() - 0.5) * 0.3 }, 1, { color: 0xffa044, up: 2.2, out: 0.25, size: 0.07, y: 0.9, life: 1.1, fall: -0.4, fade: 0.9 }); if (Math.random() < 0.4) sound.play("kindle", q, 1, 20); }
+}
 // ---- The map ----------------------------------------------------------------------------------------
+let chartTo = null;
 const zoom = { x: 0, z: 0, m: whole }, mini = $("mini").getContext("2d"), big = $("chart").getContext("2d"); let miniIn = 0;
 function overlay(unit) {
-  const people = []; for (const [id, o] of others) { const p = room.players.find((q) => q.id === id); if (o.at && o.rabbit.root.visible && p && (p.role !== "hider" || role() === "hider")) people.push({ x: o.at.x, z: o.at.z, color: coat(p.color).scarf, name: unit > 1.9 ? "" : p.name }); }
-  people.push({ x: body.x, z: body.z, yaw: body.yaw, color: coat(me()?.color || 0).scarf });
+  const who_ = []; for (const [id, o] of others) { const p = room.players.find((q) => q.id === id); if (o.at && o.rabbit.root.visible && p && (p.role !== "hider" || role() === "hider")) who_.push({ x: o.at.x, z: o.at.z, color: coat(p.color).scarf, name: unit > 1.9 ? "" : p.name }); }
+  who_.push({ x: body.x, z: body.z, yaw: body.yaw, color: coat(me()?.color || 0).scarf });
+  const cross = mapOpen && input.kind === "pad";
   const spot = lessons?.target; birds = birds.filter((b) => b.till > now);
-  return { unit, people, pin: pin || (spot && { x: spot.x, z: spot.z }), birds, ring: room.phase === "tag" ? room.ring : null, den: mineNow.den, rumours: room.phase === "seek" ? rumours.filter((q) => role() === "seeker" || q.id === myId) : [] };
+  return { unit, cross, stars: sky.filter((q) => !q.got), fires: world.hearths.map((h) => ({ x: h.x, z: h.z, name: h.name, found: fires.has(h.id), meet: h === home && idle() && people() > 1 })), people: who_, pin: pin || (spot && { x: spot.x, z: spot.z }), birds, ring: room.phase === "tag" ? room.ring : null, den: mineNow.den, rumours: room.phase === "seek" ? rumours.filter((q) => role() === "seeker" || q.id === myId) : [] };
 }
 function drawMini(dt) { if ((miniIn -= dt) > 0 || !chart) return; miniIn = 0.08; chart.draw(mini, 356, 356, { x: body.x, z: body.z, m: 230 }, overlay(2)); }
-function drawMap() { const c = $("chart"), px = Math.min(innerWidth - 60, innerHeight - 90), r = Math.min(2, devicePixelRatio); if (c.width !== Math.round(px * r)) (c.width = c.height = Math.round(px * r)), (c.style.width = c.style.height = px + "px"); chart.draw(big, c.width, c.height, zoom, { ...overlay(r), names: true }); }
+function drawMap() { const c = $("chart"), px = Math.min(innerWidth - 24, innerHeight - 90), r = Math.min(2, devicePixelRatio); if (c.width !== Math.round(px * r)) (c.width = c.height = Math.round(px * r)), (c.style.width = c.style.height = px + "px"); chart.draw(big, c.width, c.height, zoom, { ...overlay(r), names: true }); }
 function openMap() { mapOpen = true; input.down.clear(); document.exitPointerLock?.(); Object.assign(zoom, { x: 0, z: 0, m: whole }); $("bigmap").hidden = false; sound.play("page"); lessons?.note("map"); }
 function closeMap() { if (!mapOpen) return; mapOpen = false; $("bigmap").hidden = true; if (link && !menuOpen) input.lock(); }
 { const c = $("chart"); let drag = null; const at = (e) => { const b = c.getBoundingClientRect(); return [((e.clientX - b.left) / b.width - 0.5) * zoom.m + zoom.x, ((e.clientY - b.top) / b.height - 0.5) * zoom.m + zoom.z]; };
   const hold_ = () => { const k = (whole - zoom.m) / 2 + 30; zoom.x = clamp(zoom.x, -k, k); zoom.z = clamp(zoom.z, -k, k); };
   c.onwheel = (e) => { e.preventDefault(); const [x, z] = at(e); zoom.m = clamp(zoom.m * Math.exp(e.deltaY * 0.0014), 140, whole); const [u, v] = at(e); zoom.x += x - u; zoom.z += z - v; hold_(); };
-  c.onpointerdown = (e) => { drag = { x: e.clientX, y: e.clientY, ox: zoom.x, oz: zoom.z, far: 0 }; c.setPointerCapture(e.pointerId); };
-  c.onpointermove = (e) => { if (!drag) return; const k = zoom.m / c.getBoundingClientRect().width, dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.far = Math.max(drag.far, hypot(dx, dy)); if (drag.far > 4) (zoom.x = drag.ox - dx * k), (zoom.z = drag.oz - dy * k), hold_(); };
-  c.onpointerup = (e) => { if (drag && drag.far <= 4) { const [x, z] = at(e); pin = pin && hypot(pin.x - x, pin.z - z) < zoom.m * 0.03 ? null : { x, z }; sound.play("tick"); } drag = null; };
+  const fingers = new Map(); let spread = 0;
+  // Choose a place: a campfire to travel to, or anywhere else to mark
+  const choose = (x, z) => {
+    const near = world.hearths.map((h) => [hypot(h.x - x, h.z - z), h]).sort((a, b) => a[0] - b[0])[0], h = near[1];
+    if (idle() && !lessons && near[0] < Math.max(9, zoom.m * 0.028)) { if (!fires.has(h.id) && h !== home) return toast("Find this campfire on foot first", 2.5), sound.play("no"); link.send({ type: "travel", to: h.id }); return void toast(`To the campfire at ${h.name}`, 3); }
+    pin = pin && hypot(pin.x - x, pin.z - z) < zoom.m * 0.03 ? null : { x, z }; sound.play("tick");
+  };
+  chartTo = (dx, dz, dm, pick_) => { zoom.m = clamp(zoom.m * dm, 140, whole); zoom.x += dx * zoom.m; zoom.z += dz * zoom.m; hold_(); if (pick_) choose(zoom.x, zoom.z); };
+  c.onpointerdown = (e) => { fingers.set(e.pointerId, e); spread = 0; drag = { x: e.clientX, y: e.clientY, ox: zoom.x, oz: zoom.z, far: 0 }; c.setPointerCapture(e.pointerId); };
+  c.onpointercancel = (e) => { fingers.delete(e.pointerId); drag = null; };
+  c.onpointermove = (e) => { if (!drag) return; fingers.set(e.pointerId, e); if (fingers.size > 1) { const [a, b] = [...fingers.values()], d = hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (spread) chartTo(0, 0, spread / d); spread = d; drag.far = 99; return; } const k = zoom.m / c.getBoundingClientRect().width, dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.far = Math.max(drag.far, hypot(dx, dy)); if (drag.far > 4) (zoom.x = drag.ox - dx * k), (zoom.z = drag.oz - dy * k), hold_(); };
+  c.onpointerup = (e) => { fingers.delete(e.pointerId); if (drag && drag.far <= 6) choose(...at(e)); drag = null; };
   $("bigmap").onclick = (e) => e.target === $("bigmap") && closeMap(); }
 
 // ---- Playing ---------------------------------------------------------------------------------------------
@@ -342,7 +412,7 @@ function simulate(dt) {
   if (tucked && !carry) { if (!f && !r) free = true; else if (free) (link.send({ type: "untuck" }), (tucked = false), (free = false)); }
   peek += ((tucked && !frozen && input.is("jump") ? 1 : 0) - peek) * damp(12, dt); if (peek < 0.01) peek = 0;
   let jump = !frozen && input.hit("jump") && !tucked;
-  const it = p?.role === "it", T = under() ? { ...TUNE, crouch: 1.9 } : carry ? { ...TUNE, run: 4.7, sprint: 6.6, jump: 7.8 } : it ? { ...TUNE, run: TUNE.run * 1.05, sprint: TUNE.sprint * 1.06 } : TUNE, still = peek > 0.3, heard = [];
+  const it = p?.role === "it", T = tune(p?.kind ?? 0, { even: room.settings.even, carry: !!carry, under: under(), it, rested: rested > now }), still = peek > 0.3, heard = [];
   const env = { col, water: world.water, ropes: carry ? null : steps.length ? (steps.near = steps.filter((q) => Math.abs(q.a.x - body.x) < 8 && Math.abs(q.a.z - body.z) < 8)).length ? [...world.ropes, ...steps.near] : world.ropes : world.ropes, updrafts: world.updrafts, limit: world.limit, ring: room.phase === "tag" ? room.ring : null };
   if (!frozen) doors(s * f - c * r, c * f + s * r);
   while (acc >= DT) {
@@ -353,8 +423,8 @@ function simulate(dt) {
   }
   if (jump) input.hits.add("jump"); // a press that lands between fixed steps must not be lost
   for (const e of new Set(heard)) {
-    if (e === "land") (dip = clamp(body.impact * 0.014, 0, 0.3)), sound.play("land", null, clamp(body.impact / 22, 0.1, 1)), stage.puff(body, Math.round(clamp(body.impact, 3, 16)), { size: 0.26 + body.impact * 0.012 });
-    else if (e === "ashore") { if (carry === "boat" && now > ashoreT) (ashoreT = now + 0.6), pushState(), link.send({ type: "drop" }); }
+    if (e === "land") (body.impact > 13 && input.rumble(clamp(body.impact / 40, 0, 0.8), 0.2, 130), dip = clamp(body.impact * 0.014, 0, 0.3)), sound.play("land", null, clamp(body.impact / 22, 0.1, 1)), stage.puff(body, Math.round(clamp(body.impact, 3, 16)), { size: 0.26 + body.impact * 0.012 });
+    else if (e === "ashore") { if (carry === "boat" && now > ashoreT) (ashoreT = now + 0.6), act_({ type: "drop" }); }
     else sound.play(e === "zip" ? "grab" : e === "bump" ? "set" : e);
     if (e === "splash") stage.puff({ ...body, y: world.water(body.x, body.z) }, 22, { color: 0xd8f4ff, up: 3.4, out: 1.7, size: 0.2, fall: 1.1, fade: 0.8 });
     if (e === "bounce" || e === "jump" || e === "slide") stage.puff(body, e === "jump" ? 4 : 10, { size: 0.24 });
@@ -364,15 +434,17 @@ function simulate(dt) {
 let ashoreT = 0;
 // The one action button does whatever makes sense here.
 function actionNow(p) {
-  if (!p || !["lobby", "hide", "seek"].includes(room.phase) || p.role === "found" || (p.role === "seeker" && room.phase === "hide")) return null;
+  if (!p || !["lobby", "results", "hide", "seek"].includes(room.phase) || p.role === "found" || (p.role === "seeker" && room.phase === "hide")) return null;
   const seeker = p.role === "seeker", firm = body.mode === "ground";
   if (tucked) return { say: carry ? "Come out" : "Get up", send: { type: "untuck" } };
   if (carry === "boat") return { say: "Step out", send: { type: "drop" } };
   if (carry) return seeker || !firm || !shelter(carry) ? null : { say: "Hide under it", send: { type: "tuck" } };
   const q = firm ? within(body, items.values()) : body.mode === "swim" ? within(body, items.values(), "boat") : null;
   if (q) return { say: q.kind === "boat" ? "Take the oars" : q.kind === "ladder" ? "Take the ladder" : `Pick up the ${q.kind}`, send: { type: "lift" } };
+  if (firm && idle() && world.hearths.some((h) => hypot(h.x - body.x, h.z - body.z) < 5 && Math.abs(h.y - body.y) < 2)) return emote === 1 ? null : { say: "Sit by the fire", emote: 1 };
+  if (body.mode === "swim" && !seeker) return world.lilies.some((q) => hypot(q.x - body.x, q.z - body.z) < q.r) && world.water(body.x, body.z) - world.height(body.x, body.z) > 1.1 ? { say: "Duck under the lily pads", send: { type: "tuck" } } : null;
   const door = firm && shutting(body, items.values()); if (door) return { say: "Shut the door", send: { type: "door", id: door.id, shut: true } };
-  if (seeker || !(firm || body.mode === "climb")) return null;
+  if (seeker || p.role === "hunter" || !(firm || body.mode === "climb")) return null;
   return { say: body.mode === "climb" ? "Cling here" : leafy() ? "Hide in here" : "Curl up here", send: { type: "tuck" } };
 }
 const leafy = () => (body.y - world.height(body.x, body.z) < 0.4 && world.grassAt(body.x, body.z) > 0.75) || world.bushes.some((q) => Math.abs(q.x - body.x) < 2 && hypot(q.x - body.x, q.y - body.y, q.z - body.z) < q.r + 0.1);
@@ -380,7 +452,8 @@ const leafy = () => (body.y - world.height(body.x, body.z) < 0.4 && world.grassA
 function useNow(p) {
   if (!p) return null;
   if (room.phase === "tag") return p.role === "it" ? { say: "Lunge", send: { type: "lunge" }, lunge: true } : null;
-  if (!["lobby", "hide", "seek"].includes(room.phase) || p.role === "found" || (p.role === "seeker" && room.phase === "hide") || under()) return null;
+  if (idle() && !carry && !tucked && body.mode === "ground") return emote === 2 ? { say: "Dance", emote: 3 } : { say: "Wave", emote: 2 };
+  if (!["lobby", "results", "hide", "seek"].includes(room.phase) || p.role === "found" || (p.role === "seeker" && room.phase === "hide") || under()) return null;
   if (carry === "boat") return null;
   if (carry) return { say: carry === "ladder" && leaning(world.col, body) ? "Lean it here" : "Set it down", send: { type: "drop" } };
   return p.role === "hider" && mineNow.acorns > 0 ? { say: `Throw an acorn (${mineNow.acorns})`, send: { type: "throw", yaw: camYaw, pitch: 0.38 - camPitch } } : null;
@@ -391,13 +464,13 @@ function actions() {
   if (!p || menuOpen) return;
   if (input.hit("map")) return mapOpen ? closeMap() : room.phase !== "load" && openMap();
   if (mapOpen) return input.hits.clear();
-  if (input.hit("start")) { if (lessons) return lessons.skip(); if (idleHost()) return link.send({ type: "start" }); }
+  if (input.hit("start")) { if (lessons) return lessons.skip(); if (idleHost()) return acting(), link.send({ type: "start" }); }
   if (input.hit("slip") && p.role === "hider" && room.phase === "seek" && mineNow.slips > 0 && !(mineNow.slip > now)) (tucked && !carry && link.send({ type: "untuck" }), link.send({ type: "slip" }), toast("Slip away! Nobody can feel you for a minute. Find a new den.", 4.5), sound.play("slip"));
   Object.keys(CHARMS).forEach((k, i) => input.hit("c" + (i + 1)) && mineNow.charms[k] && link.send({ type: "charm", kind: k }));
   const act = input.hit("act") && actionNow(p), use = input.hit("use") && useNow(p);
   if (use?.lunge) { if (now < lungeT || body.mode === "climb" || body.mode === "zip") return; lungeT = now + 1.6; const a = camYaw; body.vx += Math.sin(a) * 6.5; body.vz += Math.cos(a) * 6.5; if (body.mode === "ground") body.vy = 2.5; body.yaw = a; sound.play("vault"); }
   if (act?.send?.shut) (doorWas = items.get(act.send.id)), (doorT = now + 1);
-  for (const a of [act, use]) if (a) (pushState(), link.send(a.send));
+  for (const a of [act, use]) if (a?.emote) (emote = a.emote), (emoteT = now + (emote === 2 ? 2.4 : 1e9)); else if (a) act_(a.send);
 }
 // ---- The wisp: a small light that travels with you. For a seeker it warms near hiders. ---------------------
 const wisp = { heat: 0, trend: 0, pulse: 0, way: null, led: 0, at: new THREE.Vector3(), s: new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })), c: new THREE.Color() };
@@ -412,7 +485,11 @@ function flyWisp(dt, s) {
   wisp.c.lerp(!seeking ? TINTS[3] : wisp.dim ? GREY : TINTS[Math.max(0, wisp.heat)], damp(3, dt));
   wisp.s.position.copy(wisp.at); wisp.s.material.color.copy(wisp.c).multiplyScalar(5 + wisp.pulse * 4); wisp.s.scale.setScalar(0.32 + (seeking ? Math.max(0, wisp.heat) * 0.03 : 0) + wisp.pulse * 0.3 + 0.03 * Math.sin(now * 7));
 }
-function pushState() { const r3 = (v) => Math.round(v * 1000) / 1000, s = { mode: body.mode, h: body.h, pk: peek > 0.3 }; for (const k of ["x", "y", "z", "yaw", "vx", "vy", "vz", "nx", "ny", "nz"]) s[k] = r3(body[k]); link.send({ type: "state", s }); }
+let sent = 0;
+function mineState() { const r3 = (v) => Math.round(v * 1000) / 1000, s = { n: ++sent, mode: body.mode, h: body.h, pk: peek > 0.3, e: emote }; for (const k of ["x", "y", "z", "yaw", "vx", "vy", "vz", "nx", "ny", "nz"]) s[k] = r3(body[k]); return s; }
+const pushState = () => link.send({ type: "state", s: mineState() });
+// Say where I am along with what I do, so the two can never arrive in the wrong order.
+const act_ = (m) => link.send({ ...m, s: mineState() }), acting = () => pushState();
 // Who the outstretched arm of "it" is reaching for
 function reaching(s, list) { let best = ARM_RANGE, to = null; for (const q of list) { const d = hypot(q.x - s.x, q.y - s.y, q.z - s.z); if (d < best) (best = d), (to = { x: q.x, y: q.y + 0.75, z: q.z }); } return to; }
 function remotes(dt) {
@@ -492,20 +569,24 @@ function fly(dt) { flights = flights.filter((f) => { f.t += dt; const k = Math.m
 function lights(dt, s) {
   const tag = room.phase === "tag" && room.ring; fence.visible = !!tag; if (tag) { fence.position.set(tag.x, world.height(tag.x, tag.z) - 6, tag.z); fence.scale.set(tag.r + 0.5, 1, tag.r + 0.5); fence.material.uniforms.a.value = 0.32 + 0.4 * clamp(1 - (tag.r - hypot(s.x - tag.x, s.z - tag.z)) / 14, 0, 1); }
   const den = mineNow.den, d = den ? hypot(den.x - s.x, den.y - s.y, den.z - s.z) : 0; denWall.visible = !!den && d > 6; if (den) { denWall.position.set(den.x, den.y - 1, den.z); denWall.scale.set(DEN, 1, DEN); denWall.material.uniforms.a.value = 0.8 * clamp((d - 6) / 5, 0, 1); if (d > DEN - 2.5 && now > (lights.said || 0)) (lights.said = now + 12), toast("Careful. Any further and the birds will give you away.", 2.5); }
-  const to = lessons?.target || pin; beam.visible = !!to; if (to) { const r = hypot(to.x - s.x, to.z - s.z); beam.position.set(to.x, to.y ?? world.height(to.x, to.z), to.z); const w = clamp(r * 0.008, 0.25, 3); beam.scale.set(w, 1, w); beam.material.uniforms.a.value = clamp((r - 2) / 10, 0.1, 0.75); if (pin && !lessons && r < 5) pin = null; }
+  const to = lessons?.target || pin || (idle() && people() > 1 && home && hypot(home.x - s.x, home.z - s.z) > 25 ? home : null); beam.visible = !!to; if (to) { const r = hypot(to.x - s.x, to.z - s.z); beam.position.set(to.x, to.y ?? world.height(to.x, to.z), to.z); const w = clamp(r * 0.008, 0.25, 3); beam.scale.set(w, 1, w); beam.material.uniforms.a.value = clamp((r - 2) / 10, 0.1, 0.75); if (pin && !lessons && r < 5) pin = null; }
 }
 let last = performance.now(), mySteps = 0;
 function frame(t) {
   requestAnimationFrame(frame);
   const real = (t - last) / 1000, dt = clamp(real, 0.0001, 0.1); last = t; now += Math.max(0, Math.min(real, 5));
   if (!world || !stage.w || !chart) return;
-  const look = input.poll(dt);
+  const look = input.poll(dt, !link || menuOpen || mapOpen);
+  if (mapOpen && input.stick) { const { lx, ly, ry } = input.stick; if (lx || ly || ry) chartTo(lx * dt * 0.6, ly * dt * 0.6, Math.exp(ry * dt * 1.4)); }
   if (link && room && mine && !busy) {
     if (menuOpen && tab === "game" && room.phase === "results") replay.draw(dt, chart, room.settings.mode === "tag");
-    simulate(dt); actions();
+    simulate(dt); actions(); hearths(dt);
+    if (emote && (now > emoteT || tucked || body.mode !== "ground" || hypot(body.vx, body.vz) > 1)) emote = 0;
+    for (const q of sky) if (!q.got) (q.mesh.rotation.y = now * 1.6 + q.i), (q.mesh.position.y = q.y + Math.sin(now * 2 + q.i) * 0.08);
+    if (input.thumb && !menuOpen && !mapOpen) { $("stick").hidden = false; $("stick").style.transform = `translate(${input.thumb.x}px, ${input.thumb.y}px)`; $("stick").firstChild.style.transform = `translate(${input.thumb.dx}px, ${input.thumb.dy}px)`; } else $("stick").hidden = true;
     if (!link) return;
     if ((sendIn -= dt) <= 0) (sendIn = 0.05), pushState();
-    const s = lerpBody(prev, body, acc / DT); s.locked = locked(); s.carry = !!carry && carry !== "boat" && !tucked; s.pk = peek > 0.3;
+    const s = lerpBody(prev, body, acc / DT); s.locked = locked(); s.carry = !!carry && carry !== "boat" && !tucked; s.pk = peek > 0.3; s.e = emote;
     remotes(dt); camera(dt, s, mapOpen || menuOpen ? [0, 0] : look); flyWisp(dt, s);
     const seen = [...others.values()].filter((o) => o.at && o.rabbit.root.visible), out = peek > 0.25; s.vx = body.vx; s.vz = body.vz;
     if (role() === "it") s.reach = reaching(s, seen.map((o) => o.at));
@@ -533,7 +614,7 @@ function title(dt, real) {
   const s = title.at?.w === world ? title.at : (title.at = stand()), a = s.yaw + Math.sin(now * 0.09) * 0.12, wide = innerWidth > 760;
   mine.root.visible = true; mine.update({ ...s, mode: "ground", h: 1.25, vx: 0, vy: 0, vz: 0, yaw: s.yaw + 0.45 }, dt, world.col, s.yaw + Math.sin(now * 0.4) * 0.3);
   const c = stage.cam, x = s.x + Math.sin(a) * 4.1, z = s.z + Math.cos(a) * 4.1; c.position.set(x, Math.max(world.height(x, z) + 0.5, s.y + 1.35), z); if (c.fov !== 50) (c.fov = 50), c.updateProjectionMatrix();
-  const k = wide ? 1.25 : 0; c.lookAt(s.x - Math.cos(a) * k, s.y + 1.15, s.z + Math.sin(a) * k); wisp.s.visible = fence.visible = denWall.visible = beam.visible = false;
+  const k = wide ? 0.14 : 0; c.lookAt(s.x - Math.cos(a) * k, s.y + 1.15, s.z + Math.sin(a) * k); wisp.s.visible = fence.visible = denWall.visible = beam.visible = false;
   stage.draw(s, now, real);
 }
 // Somewhere open with a long view of the mountains behind.
@@ -542,7 +623,7 @@ function stand() {
   for (const h of [world.home, ...world.land.sites.filter((q) => q.y > 4)]) for (let i = 0; i < 10; i++) {
     const a = i * 0.628, x = h.x + Math.sin(a) * (h.r * 0.5 + 10), z = h.z + Math.cos(a) * (h.r * 0.5 + 10), y = world.height(x, z), yaw = Math.atan2(x - peak.x, z - peak.z), far = hypot(x - peak.x, z - peak.z);
     if (y < 3 || y > 70 || world.water(x, z) > y || world.col.slope(x, z)[1] < 0.95 || world.col.touches(x, y + 1, z, 0.9) || far < 180 || far > 560) continue;
-    const cx = x + Math.sin(yaw) * 4.1, cz = z + Math.cos(yaw) * 4.1, cy = y + 1.35; let v = -Math.abs(far - 330) * 0.02 - world.grassAt(x, z) * 4; if (world.col.touches(cx, cy, cz, 0.6) || world.height(cx, cz) > y + 0.7) continue;
+    const cx = x + Math.sin(yaw) * 4.1, cz = z + Math.cos(yaw) * 4.1, cy = y + 1.35; let v = -Math.abs(far - 330) * 0.02 - world.grassAt(x, z) * 4; if (world.col.touches(cx, cy, cz, 0.6) || world.height(cx, cz) > y + 0.7 || world.bushes.some((q) => hypot(q.x - (x + cx) / 2, q.z - (z + cz) / 2) < q.r + 3)) continue;
     for (const [e, up] of [[0, 0.12], [0.18, 0.1], [-0.18, 0.1], [0.36, 0.08], [-0.36, 0.08], [0, 0.03]]) { const r = world.col.ray(cx, cy, cz, -Math.sin(yaw + e), up, -Math.cos(yaw + e), 200); v += r ? r.d / 60 : 4; }
     if (v > top) (top = v), (best = { x, y, z, yaw, w: world });
   }
@@ -564,13 +645,13 @@ async function enter(kind) {
     $("title").hidden = true; $("play").hidden = false; $("error").textContent = ""; input.active = true; if (kind !== "join") remember(); refresh();
     if (kind === "host") openMenu("game");
     else if (kind === "daily") link.send({ type: "start" });
-    else if (kind === "learn") lessons = new Lessons({ body: () => body, world: () => world, tucked: () => tucked, room: () => room, look: () => camYaw, send: (m) => link.send(m), toast, chime: () => sound.play("charm"), hats: () => earned({ rounds: 1 }), done: () => { lessons = null; $("lesson").hidden = true; } });
-    else toast(kind === "join" ? "Explore while the host sets up" : `${world.mood.name} on ${world.seed}, ${world.land.lay.toLowerCase()}. Go anywhere. Enter hides three critters to find.`, 6);
+    else if (kind === "learn") lessons = new Lessons({ body: () => body, world: () => world, tucked: () => tucked, room: () => room, look: () => camYaw, send: (m) => link.send(m), toast, say: (t) => input.say(t), chime: () => sound.play("charm"), hats: () => earned({ rounds: 1 }), done: () => { lessons = null; $("lesson").hidden = true; } });
+    else toast(kind === "join" ? "Explore while the host sets up" : `${world.mood.name} on ${world.seed}, ${world.land.lay.toLowerCase()}. Go anywhere. ${input.kind === "touch" ? "Start" : input.names.start} hides three critters to find, and the menu has more games.`, 6);
   } catch (e) { document.exitPointerLock?.(); $("error").textContent = e.message; }
   buttons.forEach((b) => (b.disabled = false));
 }
 function leave(why = "") {
-  closeMap(); link?.close(); link = room = myId = lessons = null; menuOpen = tucked = busy = false; waiting = []; carry = null; peek = 0; rumours = []; birds = []; pin = null; mineNow = { charms: {}, slips: 0, slip: 0, frost: 0, acorns: 0, den: null };
+  closeMap(); link?.close(); link = room = myId = lessons = null; menuOpen = tucked = busy = false; waiting = []; carry = null; peek = 0; rumours = []; birds = []; pin = null; night(); emote = 0; rested = 0; home = null; mineNow = { charms: {}, slips: 0, slip: 0, frost: 0, acorns: 0, den: null };
   layout([]); replay.clear(); for (const o of others.values()) drop(o); others.clear(); snaps.length = 0; self.prop?.removeFromParent(); Object.assign(self, { prop: null, kind: null }); mine?.dispose(); mine = null;
   for (let i = 0; i < world.charms.length; i++) stage.world.userData.charm(i, true); taken = "";
   input.active = false; document.exitPointerLock?.(); $("menu").hidden = $("play").hidden = $("lesson").hidden = $("loading").hidden = true; $("title").hidden = false; $("error").textContent = why; wardrobe();
@@ -580,20 +661,39 @@ $("title").querySelector("form").onsubmit = (e) => (e.preventDefault(), enter("j
 $("prev").onclick = () => pick(stats().kind - 1); $("next").onclick = () => pick(stats().kind + 1);
 $("resume").onclick = closeMenu; $("quit").onclick = () => leave();
 $("copy").onclick = async () => { try { await navigator.clipboard.writeText($("link").value); $("copy").textContent = "Copied"; } catch { $("link").select(); $("copy").textContent = "Press Cmd or Ctrl+C"; } setTimeout(() => ($("copy").textContent = "Copy link"), 1800); };
-const settings = (seed, mode) => link.send({ type: "settings", seed, mode, hide: +$("hidet").value, seek: +$("seekt").value, tag: +$("tagt").value, stay: $("stay").checked });
-$("stay").onchange = $("hidet").onchange = $("seekt").onchange = $("tagt").onchange = () => settings();
-$("mhide").onclick = () => settings(undefined, "hide"); $("mtag").onclick = () => settings(undefined, "tag");
+const settings = (seed, mode) => link.send({ type: "settings", seed, mode, hide: +$("hidet").value, seek: +$("seekt").value, tag: +$("tagt").value, even: $("even").checked });
+$("even").onchange = $("hidet").onchange = $("seekt").onchange = $("tagt").onchange = () => settings();
+for (const k in MODES) $("m" + k).onclick = () => settings(undefined, k);
 $("seed").onchange = () => { const v = $("seed").value.trim(); if (v) (($("seed").value = ""), settings(v), closeMenu()); };
 $("apply").onclick = () => (settings(newSeed()), closeMenu());
-$("start").onclick = () => link.send({ type: "start" }); $("end").onclick = () => (link.send({ type: "stop" }), closeMenu());
+$("start").onclick = () => (closeMenu(), acting(), link.send({ type: "start" })); $("fresh").onclick = () => (closeMenu(), link.send({ type: "start", fresh: true })); $("shareit").onclick = () => share(world.seed, $("shareit")); $("end").onclick = () => (link.send({ type: "stop" }), closeMenu());
 $("sens").value = input.sens; $("sens").oninput = () => (localStorage.sens = input.sens = +$("sens").value);
 $("vol").value = localStorage.volume ?? 0.7; $("vol").oninput = () => sound.volume(+$("vol").value);
-$("quality").value = localStorage["hs.quality"] ?? 2; $("quality").onchange = () => { localStorage["hs.quality"] = $("quality").value; stage.quality(+$("quality").value); }; stage.quality(+$("quality").value);
-document.addEventListener("pointerlockchange", () => { if (!document.pointerLockElement && input.active && !menuOpen && !mapOpen) openMenu(); });
+$("quality").value = localStorage["hs.quality"] ?? "auto"; $("quality").onchange = () => { localStorage["hs.quality"] = $("quality").value; stage.quality($("quality").value); };
+// The graphics card can be taken away, most often on a tablet that went to sleep. Draw everything again.
+stage.onrestored = async () => { if (!world) return; busy = true; const { seed } = world, on = [...items.values()].map(({ mesh, at, ...q }) => q); grown.delete(seed); await loadWorld(seed, true); if (on.length) layout(on); [...taken].forEach((c, i) => stage.world.userData.charm(i, c === "0")); busy = false; const list = waiting; waiting = []; for (const m of list) onMessage(m); };
+// ---- Gamepads and fingers ----------------------------------------------------------------------------------------
+const layer = () => (mapOpen ? $("bigmap") : menuOpen ? $("menu") : $("title").hidden ? null : $("title"));
+input.onkind = (kind) => { hudKey = charmKey = ""; if (kind !== "keys") document.exitPointerLock?.(); lessons?.words(); if (menuOpen && tab === "how") drawControls(); $("rumblebox").hidden = kind !== "pad"; if (kind !== "touch") input.lift(); };
+input.onpad = (on) => { toast(on ? "Controller connected" : "Controller disconnected", 2.5); if (!on && link && !menuOpen && playing()) openMenu(); $("padnote").textContent = on ? "Controller connected" : ""; };
+input.onnav = (dx, dy) => { const l = layer(); if (l && l !== $("bigmap")) walk(l, dx, dy); };
+input.onbutton = (i) => {
+  const l = layer(); sound.wake(); if (!l) return;
+  if (l === $("bigmap")) return void (i === 0 ? chartTo(0, 0, 1, true) : [1, 8].includes(i) ? closeMap() : i === 9 && openMenu());
+  if (i === 0) return press(l);
+  if (l !== $("menu")) return;
+  if (i === 1 || i === 9) return closeMenu();
+  if (i === 4 || i === 5) { const all = [...$("menu").querySelectorAll("[data-tab]")], k = all.findIndex((b) => b.dataset.tab === tab), b = all[(k + (i === 5 ? 1 : all.length - 1)) % all.length]; show(b.dataset.tab); b.focus(); }
+};
+for (const [id, k] of [["tjump", "jump"], ["tact", "act"], ["tuse", "use"], ["tslip", "slip"], ["tstart", "start"], ["tmap", "map"], ["tmenu", "menu"]]) input.button($(id), k);
+for (const t of ["pointerdown", "keydown"]) addEventListener(t, () => sound.wake(), { passive: true });
+$("closemap").onclick = closeMap; $("devices").querySelectorAll("button").forEach((b) => (b.onclick = () => ((shownFor = b.dataset.kind), drawControls())));
+$("rumble").checked = input.shake; $("rumble").onchange = () => { input.shake = $("rumble").checked; localStorage["hs.rumble"] = input.shake ? "1" : "0"; input.rumble(0.6); };
+document.addEventListener("pointerlockchange", () => { if (!document.pointerLockElement && input.active && !menuOpen && !mapOpen && input.kind === "keys") openMenu(); });
 addEventListener("keydown", (e) => { if (e.code !== "Escape" || !link || document.pointerLockElement) return; mapOpen ? closeMap() : menuOpen ? closeMenu() : openMenu(); });
 if (params.has("daily")) ($("daily").className = "go"), ($("host").className = "");
 wardrobe();
 // A link can name an island, but only for the first visit: refresh, and a new one grows
-loadWorld(params.has("daily") ? today() : params.get("seed") || newSeed()).then(() => { $("title").hidden = false; if (params.has("seed") || params.has("daily")) history.replaceState(null, "", location.pathname + (params.has("room") ? `?room=${params.get("room")}` : "")); });
+loadWorld(params.has("daily") ? today() : params.get("seed")?.slice(0, 24) || newSeed()).then(() => { $("title").hidden = false; if (params.has("seed")) $("title").querySelector(".sub").textContent = params.has("v") && +params.get("v") !== VERSION ? "This link is from an older version of the game, so the island has changed since." : `Somebody wants to show you ${world.seed}. Go and get lost in it.`; if (params.has("seed") || params.has("daily")) history.replaceState(null, "", location.pathname + (params.has("room") ? `?room=${params.get("room")}` : "")); });
 requestAnimationFrame(frame);
-window.game = { get mine() { return mine; }, get body() { return body; }, get world() { return world; }, get room() { return room; }, get link() { return link; }, get others() { return others; }, get snaps() { return snaps; }, get now() { return mineNow; }, get tucked() { return tucked; }, get carry() { return carry; }, get items() { return items; }, get col() { return col; }, get lessons() { return lessons; }, get rumours() { return rumours; }, get wisp() { return wisp; }, get busy() { return busy; }, stage, look: (y, p) => ((camYaw = y), (camPitch = p), (lastLook = now)), warp: (s) => spawnAt(s), get cam() { return { camYaw, camDist, camPitch, blocked }; } };
+window.game = { get mine() { return mine; }, get body() { return body; }, get world() { return world; }, get room() { return room; }, get link() { return link; }, get others() { return others; }, get snaps() { return snaps; }, get now() { return mineNow; }, get tucked() { return tucked; }, get carry() { return carry; }, get items() { return items; }, get col() { return col; }, get lessons() { return lessons; }, get rumours() { return rumours; }, get wisp() { return wisp; }, get busy() { return busy; }, get sky() { return sky; }, get fires() { return fires; }, get emote() { return emote; }, get home() { return home; }, input, stage, look: (y, p) => ((camYaw = y), (camPitch = p), (lastLook = now)), warp: (s) => spawnAt(s), get cam() { return { camYaw, camDist, camPitch, blocked }; } };

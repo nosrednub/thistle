@@ -3,39 +3,42 @@
 export const TAG = { NORMAL: 0, SLICK: 1, BOUNCE: 2 };
 const Q = [0, 0, 0];
 
+// One triangle at a time is copied here to be tested. Shapes themselves hold no copy: they read
+// the very points that are drawn.
+const V9 = new Float32Array(9), N3 = new Float32Array(3);
 export class Shape {
   constructor(pos, idx, bounce = null) {
-    const n = idx.length / 3, t = (this.t = new Float32Array(n * 9)), nor = (this.n = new Float32Array(n * 3)), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
-    this.tags = new Uint8Array(n);
-    let m = 0;
+    const n = idx.length / 3, lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9], flat = new Uint8Array(n);
+    this.pos = pos; this.idx = idx; this.tags = bounce ? new Uint8Array(n) : null;
     for (let i = 0; i < n; i++) {
-      for (let k = 0; k < 3; k++) for (let a = 0; a < 3; a++) t[m * 9 + k * 3 + a] = pos[idx[i * 3 + k] * 3 + a];
-      const k = m * 9, ux = t[k + 3] - t[k], uy = t[k + 4] - t[k + 1], uz = t[k + 5] - t[k + 2], vx = t[k + 6] - t[k], vy = t[k + 7] - t[k + 1], vz = t[k + 8] - t[k + 2], x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, l = Math.hypot(x, y, z);
-      if (l < 1e-8) continue;
-      nor[m * 3] = x / l; nor[m * 3 + 1] = y / l; nor[m * 3 + 2] = z / l;
-      if (bounce?.(idx[i * 3], y / l)) this.tags[m] = TAG.BOUNCE;
-      for (let q = 0; q < 9; q++) { const a = q % 3, v = t[k + q]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
-      m++;
+      this.load(i);
+      if (this.face() < 1e-8) { flat[i] = 1; continue; }
+      if (bounce?.(idx[i * 3], N3[1])) this.tags[i] = TAG.BOUNCE;
+      for (let q = 0; q < 9; q++) { const a = q % 3, v = V9[q]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
     }
-    this.count = m; this.lo = lo; this.hi = hi;
+    this.count = n; this.lo = lo; this.hi = hi;
     this.r = Math.hypot(Math.max(-lo[0], hi[0]), Math.max(-lo[2], hi[2]));
     const size = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
     const c = (this.c = Math.max(0.5, Math.min(1.6, size / 24)));
     this.d = [0, 1, 2].map((a) => Math.max(1, Math.ceil((hi[a] - lo[a]) / c + 1e-6)));
-    const [X, Y, Z] = this.d, start = (this.start = new Uint32Array(X * Y * Z + 1));
+    const [X, Y, Z] = this.d, start = (this.start = new Uint32Array(X * Y * Z + 1)), t = V9;
     const each = (i, fn) => {
-      const k = i * 9, a = [0, 1, 2].map((a) => [this.cell(Math.min(t[k + a], t[k + 3 + a], t[k + 6 + a]), a), this.cell(Math.max(t[k + a], t[k + 3 + a], t[k + 6 + a]), a)]);
-      for (let x = a[0][0]; x <= a[0][1]; x++) for (let y = a[1][0]; y <= a[1][1]; y++) for (let z = a[2][0]; z <= a[2][1]; z++) fn(x + X * (y + Y * z));
+      if (flat[i]) return; this.load(i);
+      const x0 = this.cell(Math.min(t[0], t[3], t[6]), 0), x1 = this.cell(Math.max(t[0], t[3], t[6]), 0), y0 = this.cell(Math.min(t[1], t[4], t[7]), 1), y1 = this.cell(Math.max(t[1], t[4], t[7]), 1), z0 = this.cell(Math.min(t[2], t[5], t[8]), 2), z1 = this.cell(Math.max(t[2], t[5], t[8]), 2);
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) fn(x + X * (y + Y * z));
     };
-    for (let i = 0; i < m; i++) each(i, (c) => start[c + 1]++);
+    for (let i = 0; i < n; i++) each(i, (c) => start[c + 1]++);
     for (let i = 0; i < X * Y * Z; i++) start[i + 1] += start[i];
     const list = (this.list = new Uint32Array(start[X * Y * Z])), at = start.slice();
-    for (let i = 0; i < m; i++) each(i, (c) => (list[at[c]++] = i));
-    this.stamp = new Uint32Array(m); this.tick = 0;
+    for (let i = 0; i < n; i++) each(i, (c) => (list[at[c]++] = i));
+    this.stamp = new Uint32Array(n); this.tick = 0;
   }
+  load(i) { const { pos, idx } = this, a = idx[i * 3] * 3, b = idx[i * 3 + 1] * 3, c = idx[i * 3 + 2] * 3; V9[0] = pos[a]; V9[1] = pos[a + 1]; V9[2] = pos[a + 2]; V9[3] = pos[b]; V9[4] = pos[b + 1]; V9[5] = pos[b + 2]; V9[6] = pos[c]; V9[7] = pos[c + 1]; V9[8] = pos[c + 2]; }
+  // Which way the loaded triangle faces, into N3. Returns twice its area.
+  face() { const t = V9, ux = t[3] - t[0], uy = t[4] - t[1], uz = t[5] - t[2], vx = t[6] - t[0], vy = t[7] - t[1], vz = t[8] - t[2], x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, l = Math.sqrt(x * x + y * y + z * z); N3[0] = x / l; N3[1] = y / l; N3[2] = z / l; return l; }
   cell(v, a) { const i = Math.floor((v - this.lo[a]) / this.c); return i < 0 ? 0 : i >= this.d[a] ? this.d[a] - 1 : i; }
   sphere(cx, cy, cz, r, fn) {
-    const { t, lo, hi } = this;
+    const { lo, hi, tags } = this, t = V9;
     if (cx + r < lo[0] || cx - r > hi[0] || cy + r < lo[1] || cy - r > hi[1] || cz + r < lo[2] || cz - r > hi[2]) return;
     const [X, Y] = this.d, tick = ++this.tick, x0 = this.cell(cx - r, 0), x1 = this.cell(cx + r, 0), y0 = this.cell(cy - r, 1), y1 = this.cell(cy + r, 1), z0 = this.cell(cz - r, 2), z1 = this.cell(cz + r, 2);
     for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
@@ -44,14 +47,15 @@ export class Shape {
         const i = this.list[q];
         if (this.stamp[i] === tick) continue;
         this.stamp[i] = tick;
-        const k = i * 9, n = i * 3, plane = (cx - t[k]) * this.n[n] + (cy - t[k + 1]) * this.n[n + 1] + (cz - t[k + 2]) * this.n[n + 2];
+        this.load(i); this.face();
+        const nx = N3[0], ny = N3[1], nz = N3[2], tag = tags ? tags[i] : 0, plane = (cx - t[0]) * nx + (cy - t[1]) * ny + (cz - t[2]) * nz;
         if (plane > r || plane < -r) continue;
-        closest(t, k, cx, cy, cz);
+        closest(t, 0, cx, cy, cz);
         const dx = cx - Q[0], dy = cy - Q[1], dz = cz - Q[2], d2 = dx * dx + dy * dy + dz * dz;
         if (d2 >= r * r) continue;
         const d = Math.sqrt(d2);
-        if (d < 1e-5) fn(this.n[n], this.n[n + 1], this.n[n + 2], r, this.tags[i], Q[1]);
-        else fn(dx / d, dy / d, dz / d, r - d, this.tags[i], Q[1]);
+        if (d < 1e-5) fn(nx, ny, nz, r, tag, Q[1]);
+        else fn(dx / d, dy / d, dz / d, r - d, tag, Q[1]);
       }
     }
   }
@@ -74,7 +78,7 @@ export class Shape {
         const k = this.list[e];
         if (this.stamp[k] === tick) continue;
         this.stamp[k] = tick;
-        const w = strike(this.t, k * 9, ox, oy, oz, dx, dy, dz);
+        this.load(k); const w = strike(V9, 0, ox, oy, oz, dx, dy, dz);
         if (w > 1e-5 && w < best) (best = w), (this.hit = k);
       }
       const a = nx[0] < nx[1] ? (nx[0] < nx[2] ? 0 : 2) : nx[1] < nx[2] ? 1 : 2;
@@ -159,8 +163,9 @@ export class Collider {
       if (Math.max(oy, oy + dy * best) < q.y0 || Math.min(oy, oy + dy * best) > q.y1) return;
       const s = q.s, x = -ax, z = -az, lx = dx * q.cos - dz * q.sin, lz = dx * q.sin + dz * q.cos, d = q.shape.ray((x * q.cos - z * q.sin) / s, (oy - q.y) / s, (x * q.sin + z * q.cos) / s, lx, dy, lz, best / s) * s;
       if (d >= best - 1e-6) return;
-      const k = q.shape.hit * 3, e = q.shape.n, a = e[k], b = e[k + 1], c = e[k + 2], f = a * lx + b * dy + c * lz > 0 ? -1 : 1;
-      best = d; n = [(a * q.cos + c * q.sin) * f, b * f, (c * q.cos - a * q.sin) * f]; tag = q.shape.tags[q.shape.hit];
+      q.shape.load(q.shape.hit); q.shape.face();
+      const a = N3[0], b = N3[1], c = N3[2], f = a * lx + b * dy + c * lz > 0 ? -1 : 1;
+      best = d; n = [(a * q.cos + c * q.sin) * f, b * f, (c * q.cos - a * q.sin) * f]; tag = q.shape.tags ? q.shape.tags[q.shape.hit] : 0;
     };
     if (max < CELL) this.near(ox + (dx * max) / 2, oz + (dz * max) / 2, (max * Math.hypot(dx, dz)) / 2 + 0.01, seen);
     else {

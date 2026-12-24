@@ -450,6 +450,14 @@ export class Rabbit {
           p[legs(i)[0]] *= 1.35;
         }
       }
+      // By the fire, or saying hello
+      this.fun = mix(this.fun || 0, s.e && !low && speed < 0.6 ? 1 : 0, 1 - Math.exp(-9 * dt)); if (s.e) this.way = s.e;
+      if (this.fun > 0.01) {
+        const q = this.fun, t = this.t, to = (k, v) => (p[k] = mix(p[k], v, q));
+        if (this.way === 1) { to("hy", 0.17 + breath * 0.004); to("hz", -0.1); to("pitch", -0.06); to("bend", 0.2); to("flx", 0.12); to("frx", -0.12); to("flz", 0.3); to("frz", 0.26); to("hlx", 0.13); to("hrx", -0.13); to("hly", 0.3); to("hry", 0.3); to("hlz", 0.2); to("hrz", 0.2); }
+        else if (this.way === 2) { to("hrx", -0.3 + Math.sin(t * 9) * 0.1); to("hry", 1.12); to("hrz", 0.1); to("roll", 0.06); to("ear", -0.1); }
+        else { const b = Math.sin(t * 7.5), c = Math.abs(Math.cos(t * 7.5)); to("hy", 0.43 + c * 0.045); to("hx", b * 0.06); to("twist", b * 0.35); to("roll", b * 0.1); to("hlx", 0.24); to("hrx", -0.24); to("hly", 0.86 + b * 0.2); to("hry", 0.86 - b * 0.2); to("hlz", 0.14); to("hrz", 0.14); to("fly", 0.075 + Math.max(0, b) * 0.09); to("fry", 0.075 + Math.max(0, -b) * 0.09); }
+      }
       // Plant each foot on the real surface under it.
       if (col) {
         let drop = 0;

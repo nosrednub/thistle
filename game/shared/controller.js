@@ -305,7 +305,7 @@ function onRope(s, u, dt, T, col) {
   // Walking onto the top of one means down, until you let go of the stick.
   const held = Math.hypot(u.x, u.z); if (held < 0.2 && Math.abs(u.f) < 0.2) q.down = false;
   const along = q.down ? -held * Math.sign(q.b.y - q.a.y) : q.steep ? u.f * Math.sign(q.b.y - q.a.y) : h > 0.05 ? (u.x * tx + u.z * tz) / h : 0, dir = Math.abs(along) > 0.25 ? Math.sign(along) : 0, rise = dir * ty;
-  const top = !dir ? 0 : q.fast ? 4.6 : q.steep ? 3.1 : rise > 0 ? 3.9 - 2.2 * rise : 4.2 + 11 * -rise;
+  const top = (!dir ? 0 : q.fast ? 4.6 : q.steep ? 3.1 : rise > 0 ? 3.9 - 2.2 * rise : 4.2 + 11 * -rise) * (T.rope || 1);
   q.v += (dir * Math.min(T.zip, top) * Math.min(1, Math.abs(along) * 1.3) - q.v) * (1 - Math.exp(-(dir ? (rise < 0 ? 2.2 : 7) : 8) * dt));
   q.u += (q.v * dt) / L;
   s.travel += Math.abs(q.v) * dt;
@@ -580,7 +580,7 @@ export function step(s, u, dt, env, T = TUNE) {
       s.impact = -falling;
       if (falling < -19) {
         if (u.crouch && speed > 4) (s.mode = "slide"), s.events.push("slide");
-        else s.stun = 0.32;
+        else if (!T.soft) s.stun = 0.32;
       }
     }
     if (s.mode !== "slide") s.mode = "ground";

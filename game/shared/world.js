@@ -4,6 +4,7 @@ import { Collider, Shape } from "./collide.js";
 import { makeLand, at, N, S, HALF, REGIONS } from "./land.js";
 import { MAKE, make } from "./kinds.js";
 import { leaning } from "./things.js";
+import { extras } from "./extras.js";
 import { stream, Noise, clamp, mix, smooth } from "./num.js";
 export { stream, N, S, HALF, REGIONS };
 export const VERSION = 6, LOW = 0.72, TALL = 1.25;
@@ -35,7 +36,7 @@ const WANTS = [
 ];
 // Red rock belongs to the red country: the last few shapes of each kind are cut from it
 const stone = (kind, v, grey, all) => (kind === "mesa" ? grey + (v % (all - grey)) : v % grey);
-const EACH = { cottage: 5, burrow: 2, cave: 3, boulder: 6, pile: 3, scar: 6, mushroom: 6, oak: 4, pine: 4, birch: 3, willow: 2, palm: 2, snag: 2, log: 3, treehouse: 2, elder: 2, arch: 2, spires: 2, hay: 2 };
+const EACH = { cottage: 5, burrow: 2, cave: 3, boulder: 6, pile: 3, scar: 6, mushroom: 6, oak: 4, pine: 4, birch: 3, willow: 2, palm: 2, snag: 2, log: 3, pumpkin: 2, treehouse: 2, elder: 2, arch: 2, spires: 2, hay: 2 };
 // trees per region: [kind, how often], and spacing in metres
 const FLORA = {
   deepwood: { gap: 6.2, fill: 0.86, mix: [["oak", 5], ["pine", 4], ["snag", 0.5], ["log", 0.35], ["bush", 3], ["boulder", 0.4]] }, birch: { gap: 6.8, fill: 0.66, mix: [["birch", 7], ["bush", 2], ["log", 0.25], ["boulder", 0.4]] },
@@ -183,6 +184,7 @@ export function* growWorld(seed) {
     return out;
   };
   for (const q of [...starts, ...land.sites]) { w.home = q; w.spawns = gather(q); if (w.spawns.length === 8) break; }
+  extras(w, seed, put, gather);
   yield 1;
   return w;
 }
@@ -197,3 +199,11 @@ function settle(col, s) {
   return null;
 }
 export function makeWorld(seed) { const g = growWorld(seed); let q; while (!(q = g.next()).done); return q.value; }
+
+// Two browsers must grow exactly the same island. This is a short way to check that they did.
+export function fingerprint(w) {
+  let a = 2166136261; const add = (v) => (a = Math.imul(a ^ (Math.round(v * 20) | 0), 16777619) >>> 0);
+  for (let i = 0; i < w.h.length; i += 41) add(w.h[i]);
+  for (const list of [w.things, w.items, w.charms, w.spots, w.hearths]) for (const q of list) add(q.x), add(q.y), add(q.z);
+  return a;
+}
