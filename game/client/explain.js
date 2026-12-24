@@ -1,0 +1,59 @@
+// What the marks on the map and the signs on screen mean: the key beside the map, the page in the
+// menu, and a word of explanation the first time each thing turns up.
+const svg = (s) => `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">${s}</svg>`;
+const FLAME = (c) => svg(`<path d="M12 2C18 10 17 21 12 21S6 10 12 2Z" fill="${c}" stroke="#fff8e6" stroke-width="2"/>`);
+export const AREA = "#ff8a3c";
+const MARKS = {
+  you: [svg('<path d="M12 2 19 20 12 16 5 20Z" fill="#cf3f3a" stroke="#fff" stroke-width="2"/>'), "You", "The arrow points the way you face."],
+  others: [svg('<circle cx="12" cy="12" r="6.5" fill="#4b86c8" stroke="#fff" stroke-width="2.4"/>'), "Another player", "In the colour of their scarf. Hiders are never shown to seekers."],
+  area: [svg(`<circle cx="12" cy="12" r="9.5" fill="${AREA}44" stroke="${AREA}" stroke-width="3"/>`), "Search area", "Somebody is hiding inside each circle. The circles shrink as time passes."],
+  mine: [svg(`<circle cx="12" cy="12" r="9.5" fill="${AREA}44" stroke="${AREA}" stroke-width="3"/>`), "Where they are looking", "Seekers can see this circle, and know you are inside it. It shrinks as time passes."],
+  den: [svg('<circle cx="12" cy="12" r="8" fill="#8fd8c899" stroke="#2f8c80" stroke-width="3"/>'), "Your den", "Leave it and birds give you away, except when you slip away."],
+  ring: [svg('<circle cx="12" cy="12" r="9.5" fill="#ffcf5a44" stroke="#e0a93a" stroke-width="3"/>'), "The edge of the game", "Stay inside it while you play Tag."],
+  stars: [svg('<path d="m12 2 3 7 7 .6-5.4 4.8 1.7 7.2L12 17.7 5.7 21.6l1.7-7.200L2 9.600 9 9Z" fill="#ffcf4a" stroke="#7a4a10" stroke-width="1.6"/>'), "A star", "Touch it to take it."],
+  birds: [svg('<circle cx="12" cy="12" r="8.5" fill="#fff" stroke="#1d2a2c" stroke-width="2"/>'), "Birds", "Somebody left their den here, moments ago."],
+  fire: [FLAME("#e8792b"), "Campfire", "Between rounds, choose one to travel there."],
+  cold: [FLAME("#8a8074"), "Campfire you have not found", "Walk to it once, then you can travel there."],
+  pin: [svg('<path d="M12 22C5 13 6 3 12 3s7 10 0 19Z" fill="#cf4a2c" stroke="#fff" stroke-width="2"/>'), "Your marker", "Choose the same place again to remove it."],
+  rope: [svg('<path d="M2 18 22 6" stroke="#fbf1dc" stroke-width="2"/>'), "Rope", "Ride it in either direction."],
+  wind: [svg('<circle cx="12" cy="12" r="4.5" fill="#e9f8ff"/>'), "Rising air", "Step in and it lifts you."],
+};
+const row = (k) => { const [i, name, what] = MARKS[k]; return `<dt>${i}</dt><dd><b>${name}</b>${what}</dd>`; };
+// Only what is on the map this moment.
+export function key(o, hiding) {
+  const has = [[1, "you"], [o.people.length > 1, "others"], [o.rumours.length, hiding ? "mine" : "area"], [o.den, "den"], [o.ring, "ring"], [o.stars.length, "stars"], [o.birds.length, "birds"], [o.pin, "pin"], [o.fires.some((f) => f.found || f.meet), "fire"], [o.fires.some((f) => !f.found && !f.meet), "cold"], [1, "rope"], [1, "wind"]];
+  return has.filter(([a]) => a).map(([, k]) => row(k)).join("");
+}
+const bars = '<span class="bars"><i style="background:#ffd66b"></i><i style="background:#ffb04e"></i><i style="background:#ff8a3c"></i><i></i><i></i></span>';
+export const page = () => `<h2>What you see</h2><dl class="signs">
+  <dt>${bars}</dt><dd><b>How warm your wisp is</b>Under the clock while you seek. More bars mean somebody hiding is closer.</dd>
+  <dt><span style="color:#ffc58f">▲</span></dt><dd><b>The way to the search area</b>The nearest circle, and how far it is to its edge.</dd>
+  <dt><span class="bars one"><i style="background:#b6e35c"></i></span></dt><dd><b>Your strength</b>Climbing and gliding use it up. It comes back on firm ground. When it turns red you are worn out, and need a rest first.</dd>
+  <dt><b>Fern · 4</b></dt><dd><b>Points</b>A seeker earns 2 for each find. A hider earns 3 for lasting the whole round.</dd></dl>
+  <h2>On the map</h2><dl class="signs">${Object.keys(MARKS).filter((k) => k !== "mine").map(row).join("")}</dl>`;
+
+const CHARM = {
+  frost: ["Your Frost charm hides you from the wisp for a while.", "Your Ember charm shrinks the search area at once."],
+  echo: ["Your Echo charm lays a false trail far from you.", "Your Owl charm looks towards the nearest hider."],
+  feather: ["Your Feather charm gives you one more chance to slip away.", "Your Gust charm throws you high into the sky."],
+};
+// Said once each, on this device, the first time they matter. s is what is on screen now.
+const FIRST = [
+  ["area", (s) => s.seeking && s.area, "The orange circles on your map are search areas. Somebody is hiding inside each one, and they shrink as time passes. The arrow leads to the nearest."],
+  ["warm", (s) => s.seeking && s.warm, "The bars under the clock show how warm your wisp is. More bars mean somebody hiding is closer."],
+  ["den", (s) => s.hiding && s.den, "This is your den, the green circle on your map. If you leave it, birds fly up and give you away. You may slip away once a round."],
+  ["mine", (s) => s.hiding && s.area, "The orange circle on your map is where the seekers are looking. They know you are inside it, and it shrinks as time passes."],
+  ["birds", (s) => s.seeking && s.birds, "Birds fly up when somebody leaves their den. The place is marked on your map for a short while."],
+  ["tired", (s) => s.tired, "The bar is red because you are worn out. Stand on firm ground until it fills up."],
+  ["strength", (s) => s.strength < 0.7, "The green bar is your strength. Climbing and gliding use it up, and it comes back on firm ground."],
+  ["edge", (s) => s.tag, "The yellow circle on your map is the edge of the game. Stay inside it."],
+  ...Object.keys(CHARM).flatMap((k) => [0, 1].map((side) => [`${k}${side}`, (s) => (side ? s.seeking : s.hiding) && s.charms[k], `${CHARM[k][side]} Use it with {c${1 + Object.keys(CHARM).indexOf(k)}}.`])),
+];
+const read = () => { try { return new Set(JSON.parse(localStorage["hs.told"] || "[]")); } catch { return new Set(); } };
+let told = read();
+export function first(s) {
+  const f = FIRST.find(([id, when]) => !told.has(id) && when(s)); if (!f) return "";
+  told.add(f[0]); try { localStorage["hs.told"] = JSON.stringify([...told]); } catch {}
+  return f[2];
+}
+export function forget() { told = new Set(); try { delete localStorage["hs.told"]; } catch {} }

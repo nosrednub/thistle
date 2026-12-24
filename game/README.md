@@ -16,22 +16,34 @@ Every visit and every refresh grows a new island. Add `?seed=Moss` to start on a
 
 ## Controls
 
-The game notices whether you are using a keyboard, a gamepad or a touch screen, and names the right buttons. "How to play" in the menu draws the controls for each.
+The game notices whether you are using a keyboard, a gamepad or a touch screen, and names the right buttons. Every key and button can be changed: choose Controls on the title page, then the key.
 
 | What | Keyboard and mouse | Gamepad (Xbox names) | Touch |
 | --- | --- | --- | --- |
-| Move. Walk into a wall to climb it, and into a rope to take hold | W A S D | Left stick | Left thumb |
-| Look | Mouse | Right stick | Drag on the right |
-| Jump. Hold in the air to glide, or while hidden to peek | Space | A | Jump |
-| Hide, pick up, shut a door, take the oars, sit by a fire | E | X | The button says which |
-| Throw, set down, lunge, wave, dance | Click or F | RT, B or Y | The button says which |
+| Move. Walk into a wall to climb it, and into a rope to take hold | W A S D | Left stick | Arrows, or a stick |
+| Look | Mouse | Right stick | Drag anywhere else |
+| Jump, and again in the air to open the leaf. Hold while hidden to peek | Space | A | Jump, Leaf |
+| Close the leaf, let go of a rope or wall. Run at once on the ground | Shift | LT, RB or left stick press | Let go |
+| Crouch and hide. Walk to crawl | C | B | Middle of the arrows |
+| Pick up, open, take the oars, sit by a fire | E | X | The button says which |
+| Throw, ask the wisp, lunge, wave | Click or F | RT or Y | The button says which |
 | Slip away, once a round | Q | LB | Slip away |
 | Charms | 1 2 3 | D-pad down, left, right | Tap one |
-| Map | M | View | Map |
+| Map | M or Tab | View | Map |
 | Menu | Esc | Menu | Menu |
 | Start a round, for the host | Enter | D-pad up | Start |
 
+Press something twice with no effect and the game says why, and points at the nearest thing that would work. New marks on the screen and the map are explained the first time they appear, the map has a key beside it, and How to play lists them all.
+
 A Bluetooth gamepad works once it is paired with the computer or tablet: press any button on it. It also moves around every menu and the map. Doors open as you walk into them.
+
+## Playing with somebody far away
+
+1. Choose **Play with friends**. A test visitor tries your room and the menu says **Ready** when they got in.
+2. Open the link on a phone using mobile data, not your Wi-Fi. If that joins, a friend elsewhere very likely can too.
+3. Send the link. Keep the game open on the host's screen, since the room lives there.
+
+If somebody is told the versions differ, both of you reload the page. An older iPad starts on the Fast picture.
 
 ## Characters
 
@@ -67,8 +79,8 @@ There are up to nine campfires. Sit at one for a moment and you tire half as fas
 ## Hide and Seek
 
 - **Hiders** get two minutes to travel. Where they are when the seekers set out becomes their den. Leaving it by more than 12 metres puts up birds that everyone can see. Once a round they can slip away: a minute to find a new den with no trace. Outlasting the clock wins.
-- **Seekers** have ten minutes. Their wisp warms and cools with distance, in six steps from 420 metres. The map shows a rumour for each hider, a circle that closes in over time. Whoever is found joins the search. Whoever joins late seeks.
-- **Charms** glow in hard-to-reach places. For a hider, Frost stops every wisp feeling them for 75 seconds, Echo lays a false trail and Feather gives one more slip away. For a seeker the same charms are Ember (closes the rumour in), Owl (points the way) and Gust (throws you into the sky).
+- **Seekers** have ten minutes. Their wisp warms and cools with distance, in six steps from 420 metres. Each hider has a search area, an orange circle on the map with a ring of light on the ground, which shrinks over time. An arrow leads to the nearest, and seekers can ask the wisp which way to go. The host chooses how much of this help seekers get. Whoever is found joins the search. Whoever joins late seeks.
+- **Charms** glow in hard-to-reach places. For a hider, Frost stops every wisp feeling them for 75 seconds, Echo lays a false trail and Feather gives one more slip away. For a seeker the same charms are Ember (shrinks the search area), Owl (points the way) and Gust (throws you into the sky).
 
 In leaves or long grass a curled-up hider is all but invisible until somebody nearly treads on them. A thrown acorn sounds like somebody moving. Afterwards a map replays the round, and playing earns hats, kept in your browser.
 
@@ -98,7 +110,7 @@ A ring around the campfire, everybody in plain sight. Whoever is "it" reaches ou
 | `shared/extras.js` | Campfires, the newer hiding places, and where stars come down |
 | `shared/cast.js` | What each character is good at |
 | `shared/things.js` | Rules for doors, ladders, crates and boats, shared by the referee and every page |
-| `shared/room.js` | The referee: phases, dens, rumours, charms, who can be seen. No network code |
+| `shared/room.js` | The referee: phases, dens, search areas, charms, who can be seen. No network code |
 | `client/net.js` | Runs the referee in the host's browser and connects guests over WebRTC, on two lines: one in order, one for positions. Brings back a guest whose link drops |
 | `client/rabbit.js` | The eight characters, posed by code, with hands and feet placed on real surfaces |
 | `client/view.js` | Land, foliage, grass, water, sky, light and the film grade |
@@ -106,13 +118,14 @@ A ring around the campfire, everybody in plain sight. Whoever is "it" reaches ou
 | `client/device.js` | The three levels of picture, and a first guess at which suits the device |
 | `client/main.js`, `input.js`, `controls.js`, `sound.js` | Camera, interface, controls, audio |
 | `client/map.js`, `lessons.js`, `looks.js` | The map and replay, the tutorial, hats and characters |
+| `client/explain.js` | What every mark on the map and screen means |
 
 ## Known limits
 
-- The host's browser is the server. If the host leaves, the room closes. A guest who drops has 25 seconds to come back to the same place, and the game tries by itself.
+- The host's browser is the server. If the host leaves, the room closes. A guest who drops has a minute to come back to the same place, and the game tries by itself.
 - Others are drawn about 160 milliseconds behind on one machine, plus the time messages take between you. A host who tampers with their own page could cheat.
-- A guest's browser is not told where a hider is unless the seeker could see them or is within 3 metres. Wisp and rumour messages are deliberately vague.
+- A guest's browser is not told where a hider is unless the seeker could see them or is within 3 metres. Wisp and search area messages are deliberately vague.
 - Browsers find each other through PeerJS's free public service. Some work and school networks block direct connections, and there is no relay to fall back on.
-- Tested by script: three browsers in one room, eight players against the referee, a simulated gamepad and simulated touch.
-- Not tested yet: people playing for real, a physical gamepad, a real tablet, Safari or Firefox, slower computers, two different networks. Two different browsers may grow slightly different islands; the game says so if that happens.
+- Tested by script: three browsers in one room, eight players against the referee, a simulated gamepad and simulated touch. Safari on a simulated iPad has hosted for Chrome and joined it.
+- Not tested yet: people playing for real, a physical gamepad, a real tablet, Firefox, slower computers, two different networks. Chrome and Safari grew identical islands on the five tried; the game says so if two browsers ever differ.
 - The look is still in progress.

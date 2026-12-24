@@ -20,7 +20,7 @@ export function createBody(spawn) {
   return {
     x: spawn.x, y: spawn.y, z: spawn.z, vx: 0, vy: 0, vz: 0, yaw: spawn.yaw || 0,
     mode: "air", h: STAND, stamina: 1, tired: false, coyote: 0, buffer: 0, release: 0,
-    nx: 0, ny: 0, nz: 1, gx: 0, gy: 1, gz: 0, leap: 0, lx: 0, ly: 0, lz: 0, stun: 0,
+    nx: 0, ny: 0, nz: 1, gx: 0, gy: 1, gz: 0, leap: 0, lx: 0, ly: 0, lz: 0, stun: 0, shut: 0, sticky: false,
     travel: 0, leaf: true, runT: 0, push: 0, airT: 0, ropeWait: 0, loose: 0, duck: false, rope: null, w: null, lost: 0, mantle: null, cut: false, events: [],
   };
 }
@@ -165,7 +165,7 @@ function climb(s, u, dt, col, T) {
   const flat = Math.hypot(n[0], n[2]) || 1, fx = -n[0] / flat, fz = -n[2] / flat;
   const turn = Math.atan2(fx, fz) - s.yaw;
   s.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-14 * dt));
-  if (u.crouchPressed || s.stamina <= 0) {
+  if (u.dropPressed || s.stamina <= 0) {
     if (s.stamina <= 0) s.tired = true;
     s.vx = n[0] * 1.5; s.vz = n[2] * 1.5; s.vy = 0;
     return drop(s, 0.45);
@@ -310,7 +310,7 @@ function onRope(s, u, dt, T, col) {
   q.u += (q.v * dt) / L;
   s.travel += Math.abs(q.v) * dt;
   if (dir && !q.steep) { const d = Math.atan2(tx * dir, tz * dir) - s.yaw; s.yaw += Math.atan2(Math.sin(d), Math.cos(d)) * (1 - Math.exp(-10 * dt)); }
-  const off = u.jumpPressed || u.crouchPressed, end = (q.u < 0.012 && dir < 0) || (q.u > 0.988 && dir > 0);
+  const off = u.jumpPressed || u.dropPressed, end = (q.u < 0.012 && dir < 0) || (q.u > 0.988 && dir > 0);
   q.u = Math.min(1 - 0.006, Math.max(0.006, q.u));
   ropePoint(q, q.u, P0);
   // The body swings out behind the hands as it speeds up.
@@ -386,7 +386,7 @@ function row(s, u, dt, env, T) {
   else { if (Math.abs(s.oar) > 2) s.events.push("bump"); s.oar *= -0.15; s.spin *= -0.3; s.vx = s.vz = 0; s.push = wish > 0.4 ? s.push + dt : 0; }
   // Keep pulling against the shore and you step out onto it.
   const land = () => [2.4, 3.2, 4].some((l) => { const h = col.ray(s.x + (u.x / wish) * l, w + 2.2, s.z + (u.z / wish) * l, 0, -1, 0, 2.7); return h && h.ny > WALK; });
-  if (u.jumpPressed || (s.push > 0.45 && land())) (s.push = 0), s.events.push("ashore");
+  if (u.jumpPressed || u.dropPressed || (s.push > 0.45 && land())) (s.push = 0), s.events.push("ashore");
   s.y += (w + 0.1 - s.y) * (1 - Math.exp(-10 * dt)); s.vy = 0; s.h = STAND; s.rope = null; s.stamina = Math.min(1, s.stamina + T.regen * dt); s.tired = false;
 }
 // Is there a low opening ahead that a crawling rabbit fits and a standing one does not?
@@ -399,13 +399,14 @@ function tight(s, col, wx, wz) {
 
 // u: { x, z } camera-relative wish in world space, { f, r } raw stick, jump/jumpPressed.
 // Everything else happens by itself: sprinting after a short run, vaulting, climbing what
-// you push against, crawling or sliding under what is low, catching ziplines, gliding while
-// jump is held. crouch and sprint can still be forced, for tests and settling.
+// you push against, crawling or sliding under what is low, catching ropes. A press of jump in the
+// air opens the leaf until it is let go of; holding on through a jump opens it for as long as you
+// hold. drop lets go of a rope, a wall or the leaf.
 export function step(s, u, dt, env, T = TUNE) {
   const { col } = env;
   s.events.length = 0;
   s.release -= dt;
-  s.stun -= dt;
+  s.stun -= dt; s.shut -= dt;
   s.buffer = u.jumpPressed ? T.buffer : s.buffer - dt;
   if (s.mode === "row") return row(s, u, dt, env, T);
   if (s.mode === "mantle") return mantle(s, dt, col);
@@ -416,7 +417,7 @@ export function step(s, u, dt, env, T = TUNE) {
 
   // Rising air fills the glider by itself.
   const lift = env.updrafts?.find((q) => (s.x - q.x) ** 2 + (s.z - q.z) ** 2 < q.r * q.r && s.y > q.y - 2 && s.y < q.h);
-  if (lift && (s.mode === "air" || (s.mode === "ground" && u.jumpPressed)) && !u.crouch) { s.mode = "glide"; s.vy = Math.max(s.vy, 3); s.buffer = 0; s.events.push("updraft"); }
+  if (lift && !(s.shut > 0) && (s.mode === "air" || (s.mode === "ground" && u.jumpPressed)) && !u.crouch) { s.mode = "glide"; s.sticky = true; s.vy = Math.max(s.vy, 3); s.buffer = 0; s.events.push("updraft"); }
   const wish = Math.min(1, Math.hypot(u.x, u.z)), wx = wish ? u.x / Math.hypot(u.x, u.z) : 0,
     wz = wish ? u.z / Math.hypot(u.x, u.z) : 0;
   const speed = Math.hypot(s.vx, s.vz);
@@ -480,9 +481,9 @@ export function step(s, u, dt, env, T = TUNE) {
       s.cut = false;
       s.events.push("jump");
     }
-  } else if (!u.jump && s.mode === "glide" && !lift && (s.free = (s.free || 0) + dt) > 0.12) (s.mode = "air"), (s.free = 0);
-  else if (s.mode === "air" && s.leaf && !s.tired && (u.jumpPressed || (u.jump && s.vy < -2.5 && s.airT > 0.3))) {
-    s.mode = "glide";
+  } else if (!u.jump && s.mode === "glide" && !s.sticky && !lift && (s.free = (s.free || 0) + dt) > 0.12) (s.mode = "air"), (s.free = 0);
+  else if (s.mode === "air" && s.leaf && !s.tired && !(u.jumpPressed && s.vy < -3 && col.ray(s.x, s.y + 0.3, s.z, 0, -1, 0, 1.3)) && (u.jumpPressed || (u.jump && s.vy < -2.5 && s.airT > 0.3))) {
+    s.mode = "glide"; s.sticky = !!u.jumpPressed;
     s.vy = Math.max(s.vy, 1.4);
     s.buffer = 0;
     s.events.push("glide");
@@ -522,7 +523,7 @@ export function step(s, u, dt, env, T = TUNE) {
     s.vy += (up - s.vy) * (1 - Math.exp(-(lift ? 2.4 : 3.4) * dt));
     if (!lift) s.stamina -= T.glideDrain * dt;
     if (u.jump) s.free = 0;
-    if (s.stamina <= 0 || u.crouchPressed) (s.mode = "air"), (s.tired = s.stamina <= 0);
+    if (s.stamina <= 0 || u.dropPressed) (s.mode = "air"), (s.shut = 1.2), (s.tired = s.stamina <= 0);
   } else if (s.mode === "air") {
     if (!u.jump && !s.cut && s.vy > 0) s.cut = true;
     const g = s.vy <= 0 ? T.gravityDown : s.cut && s.vy < T.jump ? T.gravityCut : s.vy < 1.4 ? T.gravityUp * 0.62 : T.gravityUp;

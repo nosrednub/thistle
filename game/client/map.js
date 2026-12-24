@@ -1,4 +1,4 @@
-// The map: the whole island drawn as a chart, for finding your way, for rumours, and for
+// The map: the whole island drawn as a chart, for finding your way, for search areas, and for
 // watching the round again afterwards.
 import { N, S, HALF, REGIONS } from "../shared/world.js";
 import { coat } from "./rabbit.js";
@@ -44,14 +44,18 @@ export class Chart {
     const disc = (x, z, r, fill, line, lw = 2) => { g.beginPath(); g.arc(X(x), Z(z), r, 0, 7); if (fill) (g.fillStyle = fill), g.fill(); if (line) (g.strokeStyle = line), (g.lineWidth = lw * u), g.stroke(); };
     g.textAlign = "center"; g.lineJoin = "round";
     const word = (t, x, y, size, c, halo = "#fff8e6cc", weight = "") => { g.font = `${weight} ${size * u}px "Iowan Old Style", Palatino, Georgia, serif`; g.lineWidth = 3.4 * u; g.strokeStyle = halo; g.strokeText(t, x, y); g.fillStyle = c; g.fillText(t, x, y); };
+    // Names give way to whatever was written before them, so the most useful go first.
+    const taken = [], fit = (t, x, y, size, ...rest) => { g.font = `600 ${size * u}px "Iowan Old Style", Palatino, Georgia, serif`; const w = g.measureText(t).width / 2 + 3 * u, h = size * u; if (taken.some((q) => x - w < q[2] && x + w > q[0] && y - h < q[3] && y + 4 * u > q[1])) return false; taken.push([x - w, y - h, x + w, y + 4 * u]); word(t, x, y, size, ...rest); return true; };
     if (o.ring) disc(o.ring.x, o.ring.z, o.ring.r * k, "#ffcf5a22", "#c8662a", 3);
-    for (const q of o.rumours || []) disc(q.x, q.z, q.r * k, "#e0552e2e", "#e0552e", 2.5);
+    for (const q of o.rumours || []) (disc(q.x, q.z, q.r * k, "#ff8a3c24", "#fff8e6aa", 5), disc(q.x, q.z, q.r * k, null, "#f0701c", 2.8));
     if (o.den) disc(o.den.x, o.den.z, max(3 * u, 12 * k), "#8fd8c844", "#2f8c80", 2);
+    if (o.names) for (const q of o.rumours || []) if (q.r * k > 52 * u) fit(q.text, X(q.x), Z(q.z) - q.r * k + 20 * u, 13.5, "#a33c0c", undefined, "700");
     if (o.names) {
-      for (const q of w.regions) word(q.name, X(q.x), Z(q.z), 18, "#4a3524", undefined, "italic 600");
-      if (k > 0.75) for (const q of w.places) word(q.name, X(q.x), Z(q.z) + 19 * u, 12.5, "#3a2c22", undefined, "600");
+      for (const q of o.fires || []) if (q.meet) fit(q.name, X(q.x), Z(q.z) + 24 * u, 12, "#7a3512", undefined, "700");
+      for (const q of w.regions) [0, 22, -22].some((o) => fit(q.name, X(q.x), Z(q.z) + o * u, 18, "#4a3524", undefined, "italic 600"));
+      if (k > 0.75) for (const q of w.places) fit(q.name, X(q.x), Z(q.z) + 19 * u, 12.5, "#3a2c22", undefined, "600");
     }
-    for (const q of o.fires || []) { const x = X(q.x), y = Z(q.z), r = (q.meet ? 11 : 8) * u; g.globalAlpha = q.found || q.meet ? 1 : 0.55; if (q.meet) disc(q.x, q.z, r * 1.35, "#ffcf5a55", "#c8662a", 2); g.fillStyle = q.found || q.meet ? "#e8792b" : "#7c7266"; g.strokeStyle = "#fff8e6"; g.lineWidth = 2 * u; g.beginPath(); g.moveTo(x, y - r); g.bezierCurveTo(x + r * 1.1, y - r * 0.1, x + r * 0.7, y + r * 0.9, x, y + r * 0.9); g.bezierCurveTo(x - r * 0.7, y + r * 0.9, x - r * 1.1, y - r * 0.1, x, y - r); g.fill(); g.stroke(); if (o.names && k > 0.75) word(q.name, x, y + 24 * u, 12, "#7a3512", undefined, "700"); g.globalAlpha = 1; }
+    for (const q of o.fires || []) { const x = X(q.x), y = Z(q.z), r = (q.meet ? 11 : 8) * u; g.globalAlpha = q.found || q.meet ? 1 : 0.55; if (q.meet) disc(q.x, q.z, r * 1.35, "#ffcf5a55", "#c8662a", 2); g.fillStyle = q.found || q.meet ? "#e8792b" : "#7c7266"; g.strokeStyle = "#fff8e6"; g.lineWidth = 2 * u; g.beginPath(); g.moveTo(x, y - r); g.bezierCurveTo(x + r * 1.1, y - r * 0.1, x + r * 0.7, y + r * 0.9, x, y + r * 0.9); g.bezierCurveTo(x - r * 0.7, y + r * 0.9, x - r * 1.1, y - r * 0.1, x, y - r); g.fill(); g.stroke(); if (o.names && k > 0.75 && q.found && !q.meet) fit(q.name, x, y + 24 * u, 12, "#7a3512", undefined, "700"); g.globalAlpha = 1; }
     for (const q of o.stars || []) { const x = X(q.x), y = Z(q.z), r = 8 * u; g.beginPath(); for (let i = 0; i < 10; i++) { const a = (i / 10) * 2 * PI - PI / 2, d = i % 2 ? r * 0.45 : r; g[i ? "lineTo" : "moveTo"](x + Math.cos(a) * d, y + Math.sin(a) * d); } g.closePath(); g.fillStyle = "#ffcf4a"; g.strokeStyle = "#7a4a10"; g.lineWidth = 1.6 * u; g.fill(); g.stroke(); }
     for (const b of o.birds || []) (disc(b.x, b.z, 9 * u, "#ffffffcc", "#1d2a2c", 2), word("Birds", X(b.x), Z(b.z) - 14 * u, 13, "#1d2a2c", undefined, "700"));
     for (const q of o.trails || []) { g.strokeStyle = q.color; g.lineWidth = 3 * u; g.globalAlpha = 0.7; g.beginPath(); q.pts.forEach((p, i) => g[i ? "lineTo" : "moveTo"](X(p[0]), Z(p[1]))); g.stroke(); g.globalAlpha = 1; }

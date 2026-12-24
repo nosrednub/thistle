@@ -4,11 +4,14 @@
 //
 // Each friend has two lines to the host. What must arrive goes over the first, in order.
 // Positions go over the second, where a late one never holds up the next.
+//
+// The room's address does not mention the version. Somebody with an older page open finds the
+// room and is told to reload, where they used to be told that there was no such room.
 import { Peer } from "peerjs";
 import { Room, RULES } from "../shared/room.js";
 import { VERSION } from "../shared/world.js";
 
-const EDITION = `${VERSION}.${RULES}`, PREFIX = `thistle-${EDITION.replace(".", "-")}-`, ABC = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const EDITION = `${VERSION}.${RULES}`, PREFIX = "thistle-room-", ABC = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const newCode = (n = 5) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (v) => ABC[v % ABC.length]).join("");
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Timers in a background tab are slowed to one a second; a worker's are not.
@@ -23,10 +26,21 @@ const ticker = (fn) => {
   return () => (w.terminate(), URL.revokeObjectURL(url));
 };
 const friendly = (e) => ({
-  "peer-unavailable": "No room with that code. Check it, or ask the host to keep their tab open.",
+  "peer-unavailable": "No room with that code. Check the letters, and ask the host to keep Thistle open on their screen.",
   "network": "Could not reach the introduction service. Check your connection.",
   "browser-incompatible": "This browser does not support direct connections.",
-}[e.type] || "The connection failed. Some work and school networks block direct connections.");
+  "blocked": "The room is there, but your two networks will not connect to each other. Try the same Wi-Fi, or a phone's hotspot. Work, school and hotel networks are the usual cause.",
+}[e.type] || "The connection failed. Check that you are both online and try again.");
+
+// Can a stranger find this room and get in? Goes the whole way round, as a friend would: out to the
+// introduction service, back to the host, and a message each way. It cannot speak for their network.
+export function check(code, limit = 12000) {
+  return new Promise((ok) => {
+    const p = new Peer(), from = Date.now(); let stage = "service", again = 0; const end = (r) => { clearTimeout(t); clearTimeout(again); p.destroy(); ok({ ok: false, stage, ms: Date.now() - from, ...r }); }, t = setTimeout(end, limit);
+    const go = () => { stage = "room"; const c = p.connect(PREFIX + code, { reliable: true, serialization: "json" }); c.on("open", () => ((stage = "link"), c.send({ type: "hello" }))); c.on("data", (m) => m?.type === "hi" && end({ ok: true, edition: m.edition })); };
+    p.on("open", go); p.on("error", (e) => (e.type === "peer-unavailable" ? (again = setTimeout(go, 1200)) : end()));
+  });
+}
 
 export function solo(name, opts, on) {
   const room = new Room((id, m) => on(structuredClone(m)), opts);
@@ -42,8 +56,15 @@ export function host(name, opts, on, tries = 0) {
     peer.once("open", () => {
       peer.removeAllListeners("error");
       peer.on("error", () => {});
-      // Losing the broker does not end the game; reconnect so late joiners can still find it.
-      peer.on("disconnected", () => setTimeout(() => !peer.destroyed && peer.reconnect(), 1500));
+      // Losing the introduction service does not end the game, but nobody new can find it. Ask again
+      // until it answers. A phone that has shown another app comes back with a line that looks open
+      // and is not, so after any absence begin afresh. People already playing are not disturbed.
+      let shut = false, left = 0; const tell = (up) => on({ type: "door", up }), again = () => { if (!shut && !peer.destroyed && peer.disconnected) try { peer.reconnect(); } catch {} };
+      peer.on("disconnected", () => { if (shut) return; tell(false); setTimeout(again, 400); });
+      peer.on("open", () => tell(true));
+      const renew = () => { if (shut || peer.destroyed) return; peer.disconnected ? again() : peer.disconnect(); };
+      const seen = () => { if (document.hidden) left = Date.now(); else if (left && Date.now() - left > 3000) (left = 0), renew(); }, retry = setInterval(again, 3000);
+      document.addEventListener("visibilitychange", seen); addEventListener("online", renew); addEventListener("pageshow", seen);
       const room = new Room((id, m) => {
         if (id === "host") return on(structuredClone(m));
         const l = links.get(id); if (!l) return;
@@ -61,8 +82,9 @@ export function host(name, opts, on, tries = 0) {
         c.on("data", (m) => {
           heard = Date.now();
           if (--budget < 0 || !m || typeof m !== "object") return;
+          if (m.type === "hello" && !id) return void (c.send({ type: "hi", edition: EDITION }), clearInterval(refill), setTimeout(() => c.close(), 1500));
           if (m.type === "join" && !id) {
-            if (m.version !== EDITION) return c.send({ type: "stale" });
+            if (m.version !== EDITION) return c.send({ type: "stale", edition: EDITION });
             const known = typeof m.key === "string" && [...keys].find(([, k]) => k === m.key)?.[0];
             if (known && room.players.has(known)) { id = known; const old = links.get(id); links.set(id, { main: c }); old?.main.close(); c.send({ type: "key", key: m.key }); return void room.back(id); }
             id = "p" + newCode(10); const key = newCode(20); links.set(id, { main: c });
@@ -81,23 +103,29 @@ export function host(name, opts, on, tries = 0) {
         c.on("error", () => drop());
       });
       const stop = ticker((dt) => room.tick(dt));
-      ok({ send: (m) => room.receive("host", m), close: () => (stop(), peer.destroy()), room, code });
+      ok({ send: (m) => room.receive("host", m), close: () => { shut = true; clearInterval(retry); document.removeEventListener("visibilitychange", seen); removeEventListener("online", renew); removeEventListener("pageshow", seen); stop(); peer.destroy(); }, room, code, renew, away: () => peer.disconnect() });
     });
   });
 }
 
 // on also hears { type: "link", up } when the line drops and when it is back.
-export function join(code, name, me, on, onLost) {
+export function join(code, name, me, on, onLost, say = () => {}) {
   code = code.toUpperCase();
   let peer = null, main = null, fast = null, key = null, over = false, beat = 0;
   const open = () => new Promise((ok, no) => {
-    const p = (peer = new Peer()), timer = setTimeout(() => fail({}), key ? 7000 : 20000); let live = false;
-    const fail = (e) => { clearTimeout(timer); if (live) return; p.destroy(); no(new Error(friendly(e))); };
-    p.on("error", fail);
-    p.once("open", () => {
-      const c = p.connect(PREFIX + code, { reliable: true, serialization: "json" }); let heard = Date.now();
+    const p = (peer = new Peer()), limit = key ? 9000 : 32000; let live = false, next = 0, met = false; const tries = [];
+    // "Blocked" only when the host answered and still no line opened: an unanswered knock means nobody is there.
+    const fail = (e) => { clearTimeout(timer); clearTimeout(next); if (live) return; p.destroy(); no(new Error(friendly(e))); };
+    const timer = setTimeout(() => fail({ type: !met ? "network" : tries.some((c) => c.peerConnection?.remoteDescription) ? "blocked" : "peer-unavailable" }), limit);
+    // The host may be on their way back from another app, sending you this very code. Keep looking a while.
+    p.on("error", (e) => { if (e.type !== "peer-unavailable") return fail(e); if (live) return; say("Looking for the room…"); clearTimeout(next); next = setTimeout(knock, 1200); });
+    p.once("open", () => { met = true; knock(); });
+    const knock = () => {
+      if (live || p.destroyed) return; clearTimeout(next); next = setTimeout(() => { if (!live) knock(); }, 9000);
+      const c = p.connect(PREFIX + code, { reliable: true, serialization: "json" }); tries.push(c); let heard = Date.now();
       c.on("open", () => {
-        live = true; clearTimeout(timer); main = c;
+        if (live) return c.close();
+        live = true; clearTimeout(timer); clearTimeout(next); main = c;
         c.send({ type: "join", name, look: me.look, kind: me.kind, version: EDITION, key });
         beat = setInterval(() => { if (c.open) c.send({ type: "beat" }); if (Date.now() - heard > 9000) gone(); }, 2000);
         ok();
@@ -109,12 +137,12 @@ export function join(code, name, me, on, onLost) {
         on(m);
       });
       c.on("close", gone); c.on("error", gone);
-    });
+    };
   });
-  // The host holds a place for 25 seconds.
+  // The host holds a place for a minute.
   async function again() {
     on({ type: "link", up: false });
-    for (const end = Date.now() + 22000; Date.now() < end && !over; await wait(900)) try { await open(); if (over) return peer.destroy(); return on({ type: "link", up: true }); } catch {}
+    for (const end = Date.now() + 55000; Date.now() < end && !over; await wait(900)) try { await open(); if (over) return peer.destroy(); return on({ type: "link", up: true }); } catch {}
     if (!over) (over = true), onLost();
   }
   return open().then(() => ({

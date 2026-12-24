@@ -1,14 +1,20 @@
 // Keyboard and mouse, gamepad, or fingers: all reduced to one shape for the controller.
 // kind is whichever was used last, and everything on screen speaks its language.
-const KEYS = { KeyW: "up", ArrowUp: "up", KeyS: "down", ArrowDown: "down", KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right", Space: "jump", KeyE: "act", KeyF: "use", KeyQ: "slip", KeyM: "map", Tab: "map", Enter: "start", Digit1: "c1", Digit2: "c2", Digit3: "c3" };
-const PAD = { 0: "jump", 1: "use", 2: "act", 3: "use", 4: "slip", 7: "use", 8: "map", 9: "menu", 12: "start", 13: "c1", 14: "c2", 15: "c3" };
-export const NAMES = {
-  keys: { move: "W A S D", look: "the mouse", jump: "Space", act: "E", use: "Click", slip: "Q", map: "M", menu: "Esc", start: "Enter", c1: "1", c2: "2", c3: "3" },
-  xbox: { move: "the left stick", look: "the right stick", jump: "A", act: "X", use: "RT", slip: "LB", map: "View", menu: "Menu", start: "D-pad up", c1: "D-pad down", c2: "D-pad left", c3: "D-pad right" },
-  playstation: { move: "the left stick", look: "the right stick", jump: "Cross", act: "Square", use: "R2", slip: "L1", map: "Create", menu: "Options", start: "D-pad up", c1: "D-pad down", c2: "D-pad left", c3: "D-pad right" },
-  nintendo: { move: "the left stick", look: "the right stick", jump: "B", act: "Y", use: "ZR", slip: "L", map: "Minus", menu: "Plus", start: "D-pad up", c1: "D-pad down", c2: "D-pad left", c3: "D-pad right" },
-  touch: { move: "your left thumb", look: "a drag on the right", jump: "Jump", act: "Hide", use: "Use", slip: "Slip away", map: "the map", menu: "Menu", start: "Start", c1: "Frost", c2: "Echo", c3: "Feather" },
+// Every action, and what does it to begin with. Any of them can be changed on the controls page.
+export const ACTIONS = ["up", "down", "left", "right", "jump", "drop", "hide", "act", "use", "slip", "c1", "c2", "c3", "map", "start", "menu"];
+export const KEYS = { up: ["KeyW", "ArrowUp"], down: ["KeyS", "ArrowDown"], left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"], jump: ["Space"], drop: ["ShiftLeft", "ShiftRight"], hide: ["KeyC"], act: ["KeyE"], use: ["Mouse0", "KeyF"], slip: ["KeyQ"], map: ["KeyM", "Tab"], start: ["Enter"], c1: ["Digit1"], c2: ["Digit2"], c3: ["Digit3"] };
+export const PAD = { jump: [0], hide: [1], act: [2], use: [7, 3], slip: [4], drop: [6, 5, 10], map: [8], menu: [9], start: [12], c1: [13], c2: [14], c3: [15] };
+const WORDS = { Space: "Space", Enter: "Enter", Tab: "Tab", ShiftLeft: "Shift", ShiftRight: "Shift", Backspace: "Backspace", CapsLock: "Caps Lock", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Mouse0: "Click", Mouse1: "Middle click", Mouse2: "Right click", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/", Backslash: "\\", Backquote: "`" };
+export const keyName = (code) => WORDS[code] || code.replace(/^(Key|Digit)/, "").replace(/^Numpad/, "Num ");
+const DPAD = ["D-pad up", "D-pad down", "D-pad left", "D-pad right"];
+export const BUTTONS = {
+  xbox: ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "Left stick press", "Right stick press", ...DPAD],
+  playstation: ["Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Create", "Options", "L3", "R3", ...DPAD],
+  nintendo: ["B", "A", "Y", "X", "L", "R", "ZL", "ZR", "Minus", "Plus", "Left stick press", "Right stick press", ...DPAD],
 };
+const GLASS = { move: "the arrows", look: "a drag anywhere else", jump: "Jump", drop: "Let go", hide: "the middle of the arrows", act: "the button that appears", use: "the button that appears", slip: "Slip away", map: "Map", menu: "Menu", start: "Start", c1: "Frost", c2: "Echo", c3: "Feather" };
+const read = (k, base) => { try { const had = JSON.parse(localStorage[k] || "{}"); return Object.fromEntries(Object.entries(base).map(([a, v]) => [a, Array.isArray(had[a]) ? had[a] : v])); } catch { return { ...base }; } };
+
 export const brand = (id = "") => (/xbox|045e|xinput/i.test(id) ? "xbox" : /054c|sony|playstation|dualsense|dualshock|wireless controller/i.test(id) ? "playstation" : /057e|nintendo|joy-?con|pro controller/i.test(id) ? "nintendo" : "xbox");
 // Which axes are the sticks? Browsers agree on the layout only for controllers they know. For the
 // rest, the sticks are the first four axes that rest near the middle: triggers rest at one end.
@@ -23,25 +29,32 @@ export class Input {
     this.mx = this.my = 0; this.thumb = null;
     this.sens = +(localStorage.sens || 1); this.shake = localStorage["hs.rumble"] !== "0";
     this.kind = matchMedia("(pointer: coarse)").matches ? "touch" : "keys"; this.brand = "xbox";
-    this.canvas = canvas; this.active = false; this.repeat = 0;
-    this.onkind = this.onpad = this.onnav = this.onbutton = null;
+    this.canvas = canvas; this.active = false; this.repeat = 0; this.catching = null; this.pads = localStorage["hs.pads"] !== "stick";
+    this.onkind = this.onpad = this.onnav = this.onbutton = this.onkeys = this.ontry = null; this.load();
     addEventListener("keydown", (e) => {
-      if (!["Meta", "Control", "Alt", "Shift"].includes(e.key)) this.use("keys");
-      if (!this.active || e.target.closest?.("input,select") || e.metaKey || e.ctrlKey) return;
-      const k = KEYS[e.code]; if (!k) return;
+      if (this.catching?.kind === "keys") { e.preventDefault(); e.stopImmediatePropagation(); return this.caught(e.code === "Escape" ? null : e.code); }
+      const k = this.keys[e.code];
+      if (!["Meta", "Control", "Alt", "Shift"].includes(e.key) || k) this.use("keys");
+      if (e.target.closest?.("input,select") || e.metaKey || e.ctrlKey) return;
+      if (!this.active) return void (k && !e.repeat && this.ontry?.(k));
+      if (!k) return;
       e.preventDefault();
       if (!e.repeat) this.hits.add(k);
       this.down.add(k);
-    });
-    addEventListener("keyup", (e) => this.down.delete(KEYS[e.code]));
+    }, true);
+    addEventListener("keyup", (e) => this.down.delete(this.keys[e.code]));
     addEventListener("blur", () => this.down.clear());
     canvas.addEventListener("mousedown", (e) => {
       if (!this.active || this.kind === "touch") return;
       this.use("keys");
-      if (document.pointerLockElement === canvas) return e.button === 0 && this.hits.add("use");
+      const k = this.keys["Mouse" + e.button];
+      if (document.pointerLockElement === canvas) return k && (this.hits.add(k), this.down.add(k));
       this.lock(); this.drag = true;
     });
-    addEventListener("mouseup", () => (this.drag = false));
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    // While waiting for a new key, a mouse button will do as well
+    addEventListener("mousedown", (e) => { if (this.catching?.kind !== "keys") return; e.preventDefault(); e.stopImmediatePropagation(); const eat = (v) => (v.preventDefault(), v.stopImmediatePropagation()); addEventListener("click", eat, true); addEventListener("mouseup", () => setTimeout(() => removeEventListener("click", eat, true), 0), { once: true }); this.caught(e.button || e.target.closest?.(".wait") ? "Mouse" + e.button : null); }, true);
+    addEventListener("mouseup", (e) => { this.drag = false; this.down.delete(this.keys["Mouse" + e.button]); });
     addEventListener("mousemove", (e) => {
       if (document.pointerLockElement !== canvas && !this.drag) return;
       if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return; // browsers occasionally report one huge jump
@@ -53,7 +66,28 @@ export class Input {
     this.fingers();
   }
   use(kind) { if (kind === this.kind) return; this.kind = kind; document.body.dataset.input = kind; this.onkind?.(kind); }
-  get names() { return NAMES[this.kind === "pad" ? this.brand : this.kind]; }
+  // ---- Which key does what
+  load() { this.binds = { keys: read("hs.keys", KEYS), pad: read("hs.pad", PAD) }; this.turn(); }
+  turn() { this.keys = {}; this.pad = {}; for (const [a, l] of Object.entries(this.binds.keys)) for (const c of l) this.keys[c] = a; for (const [a, l] of Object.entries(this.binds.pad)) for (const c of l) this.pad[c] = a; this.down.clear(); this.hits.clear(); }
+  // Wait for the next key or button and give it to this action. Whatever used it before takes the old one, so nothing is left without a key.
+  catch(kind, action, done) { this.catching = { kind, action, done }; }
+  caught(code) {
+    const { kind, action, done } = this.catching; this.catching = null;
+    if (code != null) {
+      const b = this.binds[kind], was = b[action] || [], other = Object.keys(b).find((a) => a !== action && b[a].includes(code)); let swapped = null;
+      if (other) { b[other] = b[other].filter((c) => c !== code); if (!b[other].length) (b[other] = was.slice(0, 1)), (swapped = other); }
+      b[action] = [code]; localStorage[kind === "keys" ? "hs.keys" : "hs.pad"] = JSON.stringify(b); this.turn(); this.onkeys?.(); return done?.(swapped);
+    }
+    done?.(null);
+  }
+  reset(kind) { delete localStorage[kind === "keys" ? "hs.keys" : "hs.pad"]; this.load(); this.onkeys?.(); }
+  namesFor(kind = this.kind, brand = this.brand) {
+    if (kind === "touch") return { ...GLASS, move: this.pads ? GLASS.move : "your left thumb", hide: this.pads ? GLASS.hide : "Hide" };
+    const out = kind === "pad" ? { move: "the left stick", look: "the right stick" } : { look: "the mouse", menu: "Esc" }, b = this.binds[kind];
+    for (const a of ACTIONS) if (b[a]?.length) out[a] = kind === "pad" ? BUTTONS[brand][b[a][0]] || `Button ${b[a][0]}` : keyName(b[a][0]);
+    if (kind === "keys") out.move = [out.up, out.left, out.down, out.right].join(" "); return out;
+  }
+  get names() { return this.namesFor(); }
   // "Press {jump}" in the words of whatever is being used
   say(text) { return text.replace(/\{(\w+)\}/g, (all, k) => this.names[k] || all); }
   lock() { if (this.kind !== "keys") return; try { this.canvas.requestPointerLock()?.catch?.(() => {}); } catch {} }
@@ -62,14 +96,25 @@ export class Input {
   // Left side of the glass: a stick wherever the thumb lands. Right side: drag to look.
   fingers() {
     const c = this.canvas, held = new Map(), REACH = 58;
-    c.addEventListener("pointerdown", (e) => { if (e.pointerType !== "touch" || !this.active) return; e.preventDefault(); try { c.setPointerCapture(e.pointerId); } catch {} const left = e.clientX < innerWidth * 0.42 && ![...held.values()].some((h) => h.left); held.set(e.pointerId, { left, x: e.clientX, y: e.clientY }); if (left) this.thumb = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 }; });
+    c.addEventListener("pointerdown", (e) => { if (e.pointerType !== "touch" || !this.active) return; e.preventDefault(); try { c.setPointerCapture(e.pointerId); } catch {} const left = !this.pads && e.clientX < innerWidth * 0.42 && ![...held.values()].some((h) => h.left); held.set(e.pointerId, { left, x: e.clientX, y: e.clientY, t: performance.now(), far: 0 }); if (left) this.thumb = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 }; });
     c.addEventListener("pointermove", (e) => {
       const h = held.get(e.pointerId); if (!h) return; const dx = e.clientX - h.x, dy = e.clientY - h.y;
       if (h.left) { const l = Math.hypot(dx, dy); if (l > REACH) (h.x = e.clientX - (dx / l) * REACH), (h.y = e.clientY - (dy / l) * REACH); this.thumb = { x: h.x, y: h.y, dx: e.clientX - h.x, dy: e.clientY - h.y }; }
-      else { this.mx += dx * 0.0056 * this.sens; this.my += dy * 0.0046 * this.sens; h.x = e.clientX; h.y = e.clientY; }
+      else { h.far += Math.hypot(dx, dy); this.mx += dx * 0.0056 * this.sens; this.my += dy * 0.0046 * this.sens; h.x = e.clientX; h.y = e.clientY; }
     });
-    const up = (e) => { if (held.get(e.pointerId)?.left) this.thumb = null; held.delete(e.pointerId); };
-    c.addEventListener("pointerup", up); c.addEventListener("pointercancel", up); this.lift = () => (held.clear(), (this.thumb = null));
+    // A quick tap on the world does whatever is within reach
+    const up = (e) => { const h = held.get(e.pointerId); if (h?.left) this.thumb = null; else if (h && e.type === "pointerup" && h.far < 9 && performance.now() - h.t < 260) this.hits.add("tap"); held.delete(e.pointerId); };
+    c.addEventListener("pointerup", up); c.addEventListener("pointercancel", up); this.lift = () => (held.clear(), (this.thumb = null), this.cross?.());
+  }
+  // Arrows to walk with, as in Minecraft. A thumb can slide from one to the next without lifting,
+  // and the corners go both ways at once. A tap in the middle is the hide button.
+  arrows(box) {
+    let id = null, on = []; const cells = [...box.children], set = (l) => { for (const k of on) if (!l.includes(k)) this.down.delete(k); for (const k of l) this.down.add(k); on = l; for (const c of cells) c.classList.toggle("on", (c.dataset.go || "").split(" ").every((k) => l.includes(k)) && !!c.dataset.go); box.classList.toggle("going", l.includes("up")); };
+    const at = (e) => { const b = box.getBoundingClientRect(), x = ((e.clientX - b.left) / b.width) * 3 - 1.5, y = ((e.clientY - b.top) / b.height) * 3 - 1.5; return Math.max(Math.abs(x), Math.abs(y)) < 0.5 ? null : [y < -0.5 ? "up" : y > 0.5 ? "down" : null, x < -0.5 ? "left" : x > 0.5 ? "right" : null].filter(Boolean); };
+    box.addEventListener("pointerdown", (e) => { e.preventDefault(); if (!this.active || id !== null) return; id = e.pointerId; try { box.setPointerCapture(id); } catch {} const l = at(e); if (!l) this.hits.add("hide"); set(l || []); });
+    box.addEventListener("pointermove", (e) => { if (e.pointerId !== id) return; const l = at(e); if (l) set(l); });
+    const end = (e) => { if (e && e.pointerId !== id) return; id = null; set([]); }; for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) box.addEventListener(t, end); this.cross = () => end();
+    box.addEventListener("contextmenu", (e) => e.preventDefault());
   }
   // A button on the glass that works like a key
   button(e, k) {
@@ -86,7 +131,9 @@ export class Input {
       const s = sticks(p, this.rest[p.index] || []), [lx, ly] = dz(p.axes[s[0]], p.axes[s[1]]), [rx, ry] = dz(p.axes[s[2]], p.axes[s[3]]), fresh = [];
       for (let i = 0; i < Math.min(17, p.buttons.length); i++) { const on = p.buttons[i].pressed || p.buttons[i].value > 0.5; if (on && !this.padDown.has(i)) (this.padDown.add(i), fresh.push(i)); else if (!on) this.padDown.delete(i); }
       if (lx || ly || rx || ry || fresh.length) { this.last = p.index; this.brand = brand(p.id); this.use("pad"); }
+      if (this.catching?.kind === "pad") { if (fresh.length) this.caught(fresh[0]); fresh.length = 0; }
       if (menus) {
+        for (const i of fresh) if (this.pad[i]) this.ontry?.(this.pad[i]);
         this.stick = { lx, ly, rx, ry };
         const h = this.padDown, dx = (h.has(15) || lx > 0.6 ? 1 : 0) - (h.has(14) || lx < -0.6 ? 1 : 0), dy = (h.has(13) || ly > 0.6 ? 1 : 0) - (h.has(12) || ly < -0.6 ? 1 : 0);
         if (!dx && !dy) this.repeat = 0; else { if (!this.repeat || (this.repeat -= dt) <= 0) { this.repeat = this.repeat ? 0.13 : 0.4; this.onnav?.(dx, dx ? 0 : dy); } }
@@ -94,7 +141,7 @@ export class Input {
       } else if (this.active) {
         x = lx; y = -ly;
         this.mx += rx * Math.abs(rx) * 3.6 * dt * this.sens; this.my += ry * Math.abs(ry) * 2.4 * dt * this.sens;
-        for (const i of fresh) if (PAD[i]) this.hits.add(PAD[i]);
+        for (const i of fresh) if (this.pad[i]) this.hits.add(this.pad[i]);
       }
     } else this.padDown.clear();
     this.menus = menus;
@@ -105,7 +152,7 @@ export class Input {
     const look = [this.mx, this.my]; this.mx = this.my = 0;
     return look;
   }
-  is(k) { return this.down.has(k) || (!this.menus && [...this.padDown].some((i) => PAD[i] === k)); }
+  is(k) { return this.down.has(k) || (!this.menus && [...this.padDown].some((i) => this.pad[i] === k)); }
   // True once per press
   hit(k) { return this.hits.delete(k); }
 }

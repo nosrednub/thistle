@@ -8,14 +8,16 @@ export const TIERS = [
   { name: "Best", scale: [0.8, 1.5], samples: 4, shadow: 3072, every: 2, skins: 1024, blades: [11, 12], bits: true, detail: 1, lens: true, rich: true },
 ];
 export const touch = () => matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 1;
-export function rank({ name = "", memory = 8, cores = 8, touch = false, small = false }) {
+export function rank({ name = "", memory = 8, cores = 8, touch = false, small = false, old = false }) {
   if (/swiftshader|llvmpipe|basic render|software|mali-(4|t|g[35])|adreno \(tm\) [345]|powervr/i.test(name)) return 0;
-  if (touch) return small || memory < 4 ? 0 : 1;
+  if (touch) return small || old || memory < 4 ? 0 : 1;
   if (/apple m\d|rtx|gtx 1[06-9]|radeon (rx|pro)|arc\W? a/i.test(name)) return 2;
   if (/intel|uhd|iris|radeon\W*(tm)?\W*(vega|graphics)/i.test(name)) return cores >= 8 && memory >= 8 ? 1 : 0;
   return memory >= 8 && cores >= 8 ? 2 : 1;
 }
+// Tablets that stopped at iPadOS 17 are from about 2017. They can play, with a plainer picture.
+export const aged = (ua) => /Version\/1[0-7]\./.test(ua) && /Safari/.test(ua);
 export function guess(gl) {
   const e = gl.getExtension("WEBGL_debug_renderer_info");
-  return rank({ name: String(e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)), memory: navigator.deviceMemory ?? 8, cores: navigator.hardwareConcurrency ?? 8, touch: touch(), small: Math.min(screen.width, screen.height) < 600 });
+  return rank({ name: String(e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)), memory: navigator.deviceMemory ?? 8, cores: navigator.hardwareConcurrency ?? 8, touch: touch(), small: Math.min(screen.width, screen.height) < 600, old: aged(navigator.userAgent) });
 }

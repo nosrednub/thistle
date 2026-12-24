@@ -41,3 +41,10 @@ for (const seed of [1, 2, 3, 4]) test(`three minutes of unscripted wandering, ${
   const out = far > 40 ? 99 : Math.max(...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => { const b = createBody({ x: s.x, y: s.y, z: s.z }), g = k * 0.785; go(b, { x: Math.sin(g), z: Math.cos(g), f: 1 }, 6); return Math.hypot(b.x - s.x, b.z - s.z); }));
   assert.ok(out > 15, `went ${far | 0} m, and could only get ${out | 0} m from there`);
 });
+
+test("a press in the air opens the leaf until it is let go of", () => {
+  const p = open(), s = at({ x: p.x, y: p.y + 60, z: p.z }), air = { x: 0, z: 0, f: 0, r: 0 }; go(s, (_, i) => ({ ...air, jumpPressed: i === 0, jump: i === 0 }), 1.5); assert.equal(s.mode, "glide"); assert.ok(s.vy > -2.2);
+  go(s, (_, i) => ({ ...air, dropPressed: i === 0 }), 0.5); assert.equal(s.mode, "air"); assert.ok(s.vy < -8);
+  const u = w.updrafts[0], q = at({ x: u.x, y: u.y + 12, z: u.z }); go(q, air, 0.5); assert.equal(q.mode, "glide"); go(q, (_, i) => ({ ...air, dropPressed: i === 0 }), 0.5); assert.equal(q.mode, "air", "rising air does not snatch it open again at once");
+});
+test("shift lets go of a rope and of a wall", () => { const q = w.ropes.find((q) => !q.steep && Math.min(q.a.y, q.b.y) > 6), s = at({ x: (q.a.x + q.b.x) / 2, y: 0, z: (q.a.z + q.b.z) / 2 }); s.mode = "zip"; s.rope = { ...q, u: 0.5, v: 0 }; go(s, { x: 0, z: 0, f: 0, r: 0 }, 0.3); assert.equal(s.mode, "zip"); go(s, (_, i) => ({ x: 0, z: 0, f: 0, r: 0, dropPressed: i === 0 }), 0.15); assert.equal(s.mode, "air"); });

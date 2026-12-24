@@ -5,6 +5,9 @@ import { makeLand, at, N, S, HALF, REGIONS } from "./land.js";
 import { MAKE, make } from "./kinds.js";
 import { leaning } from "./things.js";
 import { extras } from "./extras.js";
+import { realmOf } from "./realm.js";
+import { growSky } from "./sky.js";
+import { growDeep } from "./deep.js";
 import { stream, Noise, clamp, mix, smooth } from "./num.js";
 export { stream, N, S, HALF, REGIONS };
 export const VERSION = 6, LOW = 0.72, TALL = 1.25;
@@ -48,6 +51,9 @@ const GRASS = { vale: 1, heath: 0.8, birch: 0.75, blossom: 0.85, deepwood: 0.42,
 
 export function* growWorld(seed) {
   seed = String(seed);
+  const realm = realmOf(seed);
+  if (realm === "sky") return yield* growSky(seed);
+  if (realm === "deep") return yield* growDeep(seed);
   const r = stream(seed, "world"), land = yield* makeLand(seed, WANTS.map((q) => ({ ...q }))), { h, wet, path, biome, regions, lake } = land, n = new Noise(seed, "plants"), mood = MOODS[[0, 0, 0, 1, 1, 1, 2, 2, 4, 4, 3][r.int(11)]];
   // ---- One of each thing, then a few variations of the common ones
   const kit = {}; let done = 0;

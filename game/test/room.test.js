@@ -31,7 +31,7 @@ test("the seeker is told nothing while hiders travel, and nobody is thrown back 
   const was = [0, 1].map((i) => ({ ...t.P(i).s })); t.run(8); assert.equal(t.room.phase, "seek");
   for (const i of [0, 1]) { assert.equal(t.of("p" + i, "place").length, 0); assert.equal(t.P(i).s.x, was[i].x); assert.equal(t.P(i).s.z, was[i].z); }
 });
-test("hiders all settled: no need to wait", () => { const t = table(2); quick(t, { hide: 300 }); t.room.receive("p1", { type: "tuck" }); t.run(3); assert.equal(t.room.phase, "seek"); });
+test("hiders all settled: no need to wait", () => { const t = table(2); quick(t, { hide: 300 }); t.room.receive("p1", { type: "tuck" }); t.run(3); assert.equal(t.room.phase, "hide", "a pause is not settling in"); t.run(1.5); assert.equal(t.room.phase, "seek"); });
 test("a position is only sent to a seeker who could see it", () => {
   const t = table(2); quick(t); t.run(10.2);
   t.put(t.P(0), flat(0)); t.put(t.P(1), flat(20)); t.P(1).den = null; t.P(1).slip = 1e9; t.clear(); t.run(0.2); assert.ok(t.of("p0", "snap").some((m) => m.p.length === 1), "in the open");
@@ -78,7 +78,7 @@ test("seekers can use an ember, an owl and a gust", () => {
 test("lift a crate, hide under it, put it down; others never learn who has it", () => {
   const t = table(2); quick(t); const h = t.P(1), q = t.room.items.find((q) => { if (q.kind !== "crate") return false; const s = { x: q.x + 1, y: q.y, z: q.z, yaw: -Math.PI / 2 }; return within(s, t.room.items) === q && amber.col.clear(s.x, s.y + 0.7, s.z, q.x, q.y + 0.6, q.z); });
   t.put(h, { x: q.x + 1, y: q.y, z: q.z, yaw: -Math.PI / 2 }); t.clear(); t.room.receive("p1", { type: "lift" }); assert.equal(h.item, q.id); assert.equal(t.of("p0", "items").length, 0, "the seeker hears of it later");
-  t.room.receive("p1", { type: "tuck" }); assert.ok(h.tucked); t.run(3); assert.equal(t.room.phase, "seek"); assert.ok(t.of("p0", "items").at(-1).items.some((i) => i.id === q.id && i.gone && !("by" in i)));
+  t.room.receive("p1", { type: "tuck" }); assert.ok(h.tucked); t.run(4.5); assert.equal(t.room.phase, "seek"); assert.ok(t.of("p0", "items").at(-1).items.some((i) => i.id === q.id && i.gone && !("by" in i)));
   t.room.receive("p1", { type: "drop" }); assert.equal(h.item, null);
 });
 test("a found hider joins the search; three of them are searched for in practice", () => { const t = table(1); quick(t); assert.equal(t.room.list("hider").length, 3); t.run(3.2); assert.equal(t.room.phase, "seek"); for (const h of t.room.list("hider")) { assert.ok(Math.hypot(h.s.x - amber.home.x, h.s.z - amber.home.z) > 45); t.put(t.P(0), { x: h.s.x, y: h.s.y, z: h.s.z, h: 0.72 }); t.run(1); } assert.equal(t.room.phase, "results"); });
@@ -149,7 +149,7 @@ test("a position the referee doubts is believed once it holds, and one stray mes
 test("positions that arrive late are dropped", () => { const t = table(2), p = t.P(1), a = { ...p.s, n: 5 }, b = { ...p.s, x: p.s.x + 1, n: 4 }; t.room.receive("p1", { type: "state", s: a }); t.room.receive("p1", { type: "state", s: b }); assert.equal(p.s.x, a.x); });
 test("a dropped player keeps their place for a while, then leaves", () => {
   const t = table(3); quick(t); t.run(10.2); t.put(t.P(1), flat(30)); t.put(t.P(0), { ...flat(0), y: 160 }); t.room.lose("p1"); assert.ok(t.of("p0", "room").at(-1).players.find((p) => p.id === "p1").lost); t.run(10); t.clear(); assert.ok(t.room.back("p1")); const w = t.of("p1", "welcome")[0]; assert.ok(w.back); assert.equal(w.spawn.x, flat(30).x); assert.equal(t.P(1).role, "hider");
-  t.room.lose("p1"); t.run(26); assert.equal(t.P(1), undefined); assert.equal(t.room.back("p1"), false);
+  t.room.lose("p1"); t.run(61); assert.equal(t.P(1), undefined); assert.equal(t.room.back("p1"), false);
 });
 test("travel between campfires, only while nothing is under way", () => { const t = table(2); t.room.receive("p1", { type: "travel", to: 3 }); assert.ok(Math.hypot(t.P(1).s.x - amber.hearths[3].x, t.P(1).s.z - amber.hearths[3].z) < 6); assert.equal(t.of("p1", "place").length, 1); for (const to of [-1, 99, "x", null, 1.5]) t.room.receive("p1", { type: "travel", to }); quick(t); t.clear(); t.room.receive("p1", { type: "travel", to: 1 }); assert.equal(t.of("p1", "place").length, 0); });
 
@@ -177,4 +177,12 @@ test("duck under the lily pads: hidden from above, with bubbles unless you are a
 test("everyone is best at something, and the host can switch that off", () => {
   const base = tune(-1); for (const [i, c] of CAST.entries()) { const T = tune(i), up = Object.values(c.tune).length > 0; assert.ok(up && c.good && c.weak && c.bars.length === 5); const E = tune(i, { even: true }); assert.equal(E.jump, tune(0, { even: true }).jump); assert.equal(E.sprint, tune(1, { even: true }).sprint); assert.ok(T.sprint > 8 && T.sprint < 10.6, c.name); }
   assert.ok(tune(3, { carry: true }).sprint > tune(1, { carry: true }).sprint); assert.ok(base);
+});
+
+test("practice never runs out of time, and its search area closes in", () => { const t = table(1); quick(t, { seek: 300 }); t.run(3.2); assert.equal(t.room.phase, "seek"); assert.equal(t.room.ends, Infinity); t.put(t.P(0), { x: 480, y: 150, z: 480 }); const r = t.room.list("hider")[0].rumour.r; assert.ok(r <= 120); t.run(700); assert.equal(t.room.phase, "seek"); assert.ok(t.room.list("hider")[0].rumour.r < 20); });
+test("the wisp points to the search area from outside it, and leans towards a hider from inside", () => {
+  const t = table(2); quick(t); t.run(10.2); const p = t.P(0), h = t.P(1); t.put(h, flat(0)); h.den = { ...h.s }; t.room.rumour(h, 40, true); t.put(p, { ...flat(0), x: h.rumour.x + 200, y: h.s.y }); t.clear(); t.room.receive("p0", { type: "ask" });
+  let e = t.of("p0", "event", "asked")[0]; assert.equal(e.inside, false); assert.ok(e.way[0] < -0.95); t.clear(); t.room.receive("p0", { type: "ask" }); assert.equal(t.of("p0", "event", "asked").length, 0, "it needs a rest"); assert.ok(t.of("p0", "you").length === 0);
+  t.run(21); t.put(p, { ...flat(0), x: h.s.x + 20, y: h.s.y + 0.1 }); t.clear(); t.room.receive("p0", { type: "ask" }); e = t.of("p0", "event", "asked")[0]; assert.ok(e.inside && e.way[0] < -0.85); t.clear(); t.room.receive("p1", { type: "ask" }); assert.equal(t.of("p1", "event", "asked").length, 0, "hiders have no use for it");
+  t.run(21); h.frost = t.room.time + 9; t.put(p, { ...flat(0), x: h.s.x + 20, y: h.s.y + 0.1 }); t.clear(); t.room.receive("p0", { type: "ask" }); assert.equal(t.of("p0", "event", "asked")[0].way, null, "not under frost");
 });
