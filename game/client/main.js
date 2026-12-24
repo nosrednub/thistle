@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { createBody, step, headroom, DT } from "../shared/controller.js";
 import { growWorld, newSeed, fingerprint, VERSION } from "../shared/world.js";
+import { realmOf } from "../shared/realm.js";
+import { aged } from "./device.js";
 import { tune, who, STATS } from "../shared/cast.js";
 import { DEN, ARM_RANGE, CHARMS, MODES, CLUES } from "../shared/room.js";
 import { within, lodge, shelter, rungs, leaning, lifted, grips, pushing, shutting, facing as facingDoor, SWING } from "../shared/things.js";
@@ -52,7 +54,7 @@ function grow(seed) {
 async function loadWorld(seed, again = false) {
   seed = String(seed);
   if (world?.seed === seed && !again) return;
-  $("loading").querySelector("h2").textContent = `Growing ${seed}`;
+  $("loading").querySelector("h2").textContent = `${{ isle: "Growing", sky: "Raising", deep: "Carving out" }[realmOf(seed)]} ${seed}`;
   $("loading").hidden = false;
   await new Promise((r) => setTimeout(r, 30));
   const w = await grow(seed);
@@ -70,7 +72,7 @@ function layout(changed) { col = world.col.fork(); arrange(world.items); arrange
 function arrange(list) {
   for (const m of list) {
     let q = items.get(m.id);
-    if (!q) items.set(m.id, (q = { id: m.id, mesh: propObject(world.kit[m.kind][0]), at: new THREE.Vector3(m.x || 0, m.y || 0, m.z || 0) })), stage.scene.add(q.mesh);
+    if (!q) items.set(m.id, (q = { id: m.id, mesh: propObject(world.kit[m.kind][0]), at: new THREE.Vector3(m.x || 0, m.y || 0, m.z || 0) })), stage.scene.add(q.mesh), (q.mesh.visible = false); // until drawItems puts it in its place
     const back = q.gone && !m.gone, was = q.open;
     Object.assign(q, { gone: false, by: null }, m);
     if (back && q.kind !== "boat") q.at.set(q.x, q.y + (q.kind === "ladder" ? 0 : 0.7), q.z); // set down from about where it was held
@@ -331,7 +333,7 @@ async function checkRoom() {
   if (q.ok) say_(`Ready. A test visitor found this room and got in, in ${(q.ms / 1000).toFixed(1)} seconds.`, "good");
   else (say_(q.stage === "service" ? "This network cannot reach the introduction service, so friends cannot find you. Try another network or a phone hotspot." : q.stage === "room" ? "Friends cannot find this room yet. Trying again…" : "Friends can find this room, but this network blocks direct connections. Try another network or a phone hotspot.", "bad"), q.stage === "room" && (link.renew?.(), setTimeout(() => mine === checking && checkRoom(), 4000)));
 }
-function openMenu(to) { for (const t of ["game", "you", "lands"]) $("menu").querySelector(`[data-tab="${t}"]`).hidden = !link; $("quit").hidden = !link; $("resume").textContent = link ? "Back to the island" : "Back"; if (!link) ($("where").textContent = "Thistle"), (to = ["how", "set"].includes(to) ? to : "how"); closeMap(); menuOpen = true; input.active = false; input.down.clear(); document.exitPointerLock?.(); $("menu").hidden = false; show(to || tab); }
+function openMenu(to) { for (const t of ["game", "you", "lands"]) $("menu").querySelector(`[data-tab="${t}"]`).hidden = !link; $("quit").hidden = !link; $("resume").textContent = link ? "Back to the game" : "Back"; if (!link) ($("where").textContent = "Thistle"), (to = ["how", "set"].includes(to) ? to : "how"); closeMap(); menuOpen = true; input.active = false; input.down.clear(); document.exitPointerLock?.(); $("menu").hidden = false; show(to || tab); }
 function closeMenu() { menuOpen = false; input.catching = null; $("menu").hidden = true; input.active = !!link; if (link && !mapOpen) (input.lock(), $("c").focus({ preventScroll: true })); }
 function show(to) { tab = to; for (const b of $("menu").querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", b.dataset.tab === to); for (const s of $("menu").querySelectorAll("[data-page]")) s.hidden = s.dataset.page !== to; if (to === "how") drawControls(); refresh(); }
 $("menu").querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => show(b.dataset.tab)));
@@ -349,9 +351,9 @@ const look = () => (link ? link.send({ type: "look", look: stats().hat, kind: st
 const pick = (i) => (become((i + SPECIES.length) % SPECIES.length), look());
 function worlds() {
   const can = idleHost();
-  $("worldnote").textContent = can ? "Type any name to grow an island, or go back to one you have been to. Hearts are kept for good." : "Only the host can change island, between rounds. You can still share the ones you like.";
+  $("worldnote").textContent = can ? "Choose a kind of world to visit somewhere new, or go back to a place you have been. Hearts are kept for good." : "Only the host can change world, between rounds. You can still share the ones you like.";
   $("newrow").hidden = !can;
-  $("worlds").replaceChildren(...visited().map((q) => { const b = el("button", { disabled: !can || q.seed === world.seed, title: q.seed === world.seed ? "You are here" : `Go back to ${q.seed}` }, el("img", { src: q.photo || "data:,", alt: "" }), el("b", { textContent: q.seed }), el("span", { textContent: q.seed === world.seed ? "You are here" : q.theme })); b.onclick = () => (settings(q.seed), closeMenu()); const h = pressed(el("button", { textContent: q.love ? "♥ Kept" : "♡ Keep" }), q.love), l = el("button", { textContent: "Share" }); h.onclick = () => (love(q.seed), worlds()); l.onclick = () => share(q.seed, l); return el("div", { className: "land" }, b, el("div", { className: "row" }, h, l)); }));
+  $("worlds").replaceChildren(...visited().map((q) => { const b = el("button", { disabled: !can || q.seed === world.seed, title: q.seed === world.seed ? "You are here" : `Go back to ${q.seed}` }, el("img", { src: q.photo || "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==", alt: "" }), el("b", { textContent: q.seed }), el("span", { textContent: q.seed === world.seed ? "You are here" : q.theme })); b.onclick = () => (settings(q.seed), closeMenu()); const h = pressed(el("button", { textContent: q.love ? "♥ Kept" : "♡ Keep" }), q.love), l = el("button", { textContent: "Share" }); h.onclick = () => (love(q.seed), worlds()); l.onclick = () => share(q.seed, l); return el("div", { className: "land" }, b, el("div", { className: "row" }, h, l)); }));
 }
 function refresh() {
   if (!room) return;
@@ -402,7 +404,7 @@ function hud(dt) {
   if (name !== here && (hereT += dt) > 0.8) { here = name; hereT = 0; $("place").textContent = name; }
   // The first time something new shows up, say what it is. One at a time, and never over another message.
   if (now > hushT && !hintOff && !toastOff && !mapOpen && !menuOpen && room.phase !== "load") {
-    const say = first({ touch: input.kind === "touch" && !lessons && (input.pads ? "pads" : "stick"), seeking: seek, hiding: p.role === "hider" && room.phase === "seek", area: rumours.length, warm: wisp.ever && wisp.heat > 0, den: mineNow.den, friend: !!friends.near(body, 36), birds: birds.length, tired: body.tired, strength: tucked ? 1 : body.stamina, tag: room.phase === "tag" && room.ring, charms: mineNow.charms });
+    const say = first({ touch: input.kind === "touch" && !lessons && (input.pads ? "pads" : "stick"), seeking: seek, hiding: p.role === "hider" && room.phase === "seek", area: rumours.length, warm: wisp.ever && wisp.heat > 0, den: mineNow.den, sky: !!world.sky && idle(), deep: !!world.deep && idle(), friend: !!friends.near(body, 36), birds: birds.length, tired: body.tired, strength: tucked ? 1 : body.stamina, tag: room.phase === "tag" && room.ring, charms: mineNow.charms });
     if (say) hint(say, null, 9), (hushT = now + 13);
   }
   if (toastOff && now > toastOff) ($("toast").style.opacity = 0), (toastOff = 0);
@@ -458,7 +460,7 @@ function overlay(unit) {
 function drawMini(dt) { if ((miniIn -= dt) > 0 || !chart) return; miniIn = 0.08; chart.draw(mini, 356, 356, { x: body.x, z: body.z, m: 230 }, overlay(2)); }
 let keyT = 0;
 function drawMap() { const c = $("chart"), wide = innerWidth > innerHeight, px = Math.min(innerWidth - (wide ? 300 : 24), innerHeight - (wide ? 84 : 330)), r = Math.min(2, devicePixelRatio); if (c.width !== Math.round(px * r)) (c.width = c.height = Math.round(px * r)), (c.style.width = c.style.height = px + "px"); const o = overlay(r); chart.draw(big, c.width, c.height, zoom, { ...o, names: true }); const k = key(o, role() === "hider"); if (k !== keyT) $("key").innerHTML = keyT = k; }
-function openMap() { mapOpen = true; input.down.clear(); document.exitPointerLock?.(); Object.assign(zoom, { x: 0, z: 0, m: whole }); $("bigmap").hidden = false; sound.play("page"); lessons?.note("map"); }
+function openMap() { mapOpen = true; input.down.clear(); document.exitPointerLock?.(); Object.assign(zoom, { x: 0, z: 0, m: world.deep ? 560 : whole }); $("bigmap").hidden = false; sound.play("page"); lessons?.note("map"); }
 function closeMap() { if (!mapOpen) return; mapOpen = false; $("bigmap").hidden = true; if (link && !menuOpen) input.lock(); }
 { const c = $("chart"); let drag = null; const at = (e) => { const b = c.getBoundingClientRect(); return [((e.clientX - b.left) / b.width - 0.5) * zoom.m + zoom.x, ((e.clientY - b.top) / b.height - 0.5) * zoom.m + zoom.z]; };
   const hold_ = () => { const k = (whole - zoom.m) / 2 + 30; zoom.x = clamp(zoom.x, -k, k); zoom.z = clamp(zoom.z, -k, k); };
@@ -552,7 +554,7 @@ function whyAct(p) {
   const q = closest([...items.values()].filter((q) => lifted(q.kind) && !q.gone && q.by == null && (!swim || q.kind === "boat"))); return q ? [`Nothing within reach. The nearest thing is a ${q.kind}, ${whereIs(q)}.`, q] : [swim ? "Nothing within reach. From the water you can climb into a boat." : "Nothing within reach. Look for crates, barrels, baskets, ladders, boats and open doors."];
 }
 function getUp() { if (tucked) act_({ type: "untuck" }); tucked = low = free = false; }
-const leafy = () => (body.y - world.height(body.x, body.z) < 0.4 && world.grassAt(body.x, body.z) > 0.75) || world.bushes.some((q) => Math.abs(q.x - body.x) < 2 && hypot(q.x - body.x, q.y - body.y, q.z - body.z) < q.r + 0.1);
+const leafy = () => (Math.abs(body.y - world.height(body.x, body.z)) < 0.4 && world.grassAt(body.x, body.z) > 0.75) || world.bushes.some((q) => Math.abs(q.x - body.x) < 2 && hypot(q.x - body.x, q.y - body.y, q.z - body.z) < q.r + 0.1);
 // The other one lets go: of what you carry, of an acorn, or of caution.
 function useNow(p) {
   if (!p) return null;
@@ -660,7 +662,7 @@ function camera(dt, view, look) {
   const least = climbing ? 2.6 : 1.7; if (room_ < least) quiet = now + 0.45;
   blocked = room_ < least || (blocked && (room_ < least + 0.7 || now < quiet));
   const goal = blocked ? Math.min(snug ? 3.6 : want, low ? 3.6 : 4.6) : room_; camDist += (goal - camDist) * damp(goal < camDist ? 14 : 3.2, dt);
-  const at = stage.cam.position.copy(eye).addScaledVector(d, camDist), G = (x, z) => Math.max(world.height(x, z), body.mode === "swim" || view.y > world.water(x, z) - 0.5 ? world.water(x, z) : -99);
+  const at = stage.cam.position.copy(eye).addScaledVector(d, camDist), G = (x, z) => Math.max(world.under ? world.under(x, z, eye.y) : world.height(x, z), body.mode === "swim" || view.y > world.water(x, z) - 0.5 ? world.water(x, z) : -99);
   // Rise over any hill in the way, so the ground itself never hides you. Not when underneath one.
   let lift = 0; if (view.y > world.height(view.x, view.z) - 0.5) for (let k = 2; k <= 8; k++) { const u = k / 8, x = eye.x + (at.x - eye.x) * u, z = eye.z + (at.z - eye.z) * u; lift = Math.max(lift, (G(x, z) + 0.3 - (eye.y + (at.y - eye.y) * u)) / u); }
   rise += (lift - rise) * damp(lift > rise ? 12 : 3, dt); at.y = Math.max(at.y + rise, G(at.x, at.z) + 0.25);
@@ -715,7 +717,7 @@ function frame(t) {
     drawItems(dt); fly(dt); lights(dt, s);
     if (mine.steps !== mySteps) {
       mySteps = mine.steps; if (body.h > 1) sound.play(body.mode === "zip" ? "rope" : body.mode === "row" ? "oar" : "step", null, clamp(hypot(body.vx, body.vz) / 10, 0.1, 0.8));
-      if (body.mode === "ground") { stage.puff(body, body.runT > 0.8 ? 3 : 1, { size: 0.16, out: 0.5, up: 0.4, fade: 0.25 }); if (!tucked && role() !== "seeker" && Math.abs(body.y - world.height(body.x, body.z)) < 0.3 && (body.y < 3 || body.y > 104)) stage.print(body.x, body.y, body.z, Math.atan2(body.vx, body.vz)); }
+      if (body.mode === "ground") { stage.puff(body, body.runT > 0.8 ? 3 : 1, { size: 0.16, out: 0.5, up: 0.4, fade: 0.25 }); if (!tucked && role() !== "seeker" && Math.abs(body.y - world.height(body.x, body.z)) < 0.3 && (body.y < 3 || body.y > (world.sky ? 134 : 104))) stage.print(body.x, body.y, body.z, Math.atan2(body.vx, body.vz)); }
     }
     // Pushing through a bush is loud, for you and for anyone listening.
     for (const [q, at] of [[body, null], ...seen.map((o) => [o.at, o.at])]) if (hypot(q.vx || 0, q.vz || 0) > 1.5 && now > (self.rustle || 0) && world.bushes.some((b) => Math.abs(b.x - q.x) < 2 && hypot(b.x - q.x, b.z - q.z) < b.r + 0.1 && Math.abs(b.y - q.y) < 1.2)) (self.rustle = now + 0.28), sound.play("rustle", at), stage.puff(q, 3, { color: 0x7f9a4a, up: 1.2, size: 0.12, y: 0.6, fade: 0.9 });
@@ -740,6 +742,7 @@ function title(dt, real) {
 }
 // Somewhere open with a long view of the mountains behind.
 function stand() {
+  const best_ = world.vista || world.view; if (best_) return { ...best_, w: world };
   let best = null, top = -1e9; const peak = world.regions.find((q) => q.kind === "peaks");
   for (const h of [world.home, ...world.land.sites.filter((q) => q.y > 4)]) for (let i = 0; i < 10; i++) {
     const a = i * 0.628, x = h.x + Math.sin(a) * (h.r * 0.5 + 10), z = h.z + Math.cos(a) * (h.r * 0.5 + 10), y = world.height(x, z), yaw = Math.atan2(x - peak.x, z - peak.z), far = hypot(x - peak.x, z - peak.z);
@@ -791,7 +794,7 @@ const settings = (seed, mode) => link.send({ type: "settings", seed, mode, hide:
 $("even").onchange = $("hidet").onchange = $("seekt").onchange = $("tagt").onchange = $("clues").onchange = () => settings();
 for (const k in MODES) $("m" + k).onclick = () => settings(undefined, k);
 $("seed").onchange = () => { const v = $("seed").value.trim(); if (v) (($("seed").value = ""), settings(v), closeMenu()); };
-$("apply").onclick = () => (settings(newSeed()), closeMenu());
+for (const k of ["isle", "sky", "deep", "any"]) $("g" + k).onclick = () => (settings(newSeed(Math.random, k === "any" ? undefined : k)), closeMenu());
 $("start").onclick = () => (closeMenu(), acting(), link.send({ type: "start" })); $("fresh").onclick = () => (closeMenu(), link.send({ type: "start", fresh: true })); $("shareit").onclick = () => share(world.seed, $("shareit")); $("end").onclick = () => (link.send({ type: "stop" }), closeMenu());
 $("signs").innerHTML = page(); $("again").onclick = () => { forget(); $("again").textContent = "They will show again as you play"; };
 $("sens").value = input.sens; $("sens").oninput = () => (localStorage.sens = input.sens = +$("sens").value);
@@ -830,6 +833,6 @@ addEventListener("keydown", (e) => { if (e.code !== "Escape") return; if (!link)
 if (params.has("daily")) ($("daily").className = "go"), ($("host").className = "");
 wardrobe();
 // A link can name an island, but only for the first visit: refresh, and a new one grows
-loadWorld(params.has("daily") ? today() : params.get("seed")?.slice(0, 24) || newSeed()).then(() => { $("title").hidden = false; if (params.has("seed")) $("title").querySelector(".sub").textContent = params.has("v") && +params.get("v") !== VERSION ? "This link is from an older version of the game, so the island has changed since." : `Somebody wants to show you ${world.seed}. Go and get lost in it.`; if (params.has("seed") || params.has("daily")) history.replaceState(null, "", location.pathname + (params.has("room") ? `?room=${params.get("room")}` : "")); });
+loadWorld(params.has("daily") ? today() : params.get("seed")?.slice(0, 24) || newSeed(Math.random, !visited().length || aged(navigator.userAgent) ? "isle" : undefined)).then(() => { $("title").hidden = false; if (params.has("seed")) $("title").querySelector(".sub").textContent = params.has("v") && +params.get("v") !== VERSION ? "This link is from an older version of the game, so the island has changed since." : `Somebody wants to show you ${world.seed}. Go and get lost in it.`; if (params.has("seed") || params.has("daily")) history.replaceState(null, "", location.pathname + (params.has("room") ? `?room=${params.get("room")}` : "")); });
 requestAnimationFrame(frame);
 window.game = { get mine() { return mine; }, get body() { return body; }, get world() { return world; }, get room() { return room; }, get link() { return link; }, get others() { return others; }, get snaps() { return snaps; }, get now() { return mineNow; }, get tucked() { return tucked; }, get carry() { return carry; }, get items() { return items; }, get friends() { return friends; }, get helping() { return helping; }, get col() { return col; }, get lessons() { return lessons; }, get rumours() { return rumours; }, get wisp() { return wisp; }, get busy() { return busy; }, get sky() { return sky; }, get fires() { return fires; }, get low() { return low; }, get area() { return near_; }, get emote() { return emote; }, get home() { return home; }, input, stage, look: (y, p) => ((camYaw = y), (camPitch = p), (lastLook = now)), warp: (s) => spawnAt(s), get cam() { return { camYaw, camDist, camPitch, blocked }; } };

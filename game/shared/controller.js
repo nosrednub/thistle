@@ -419,14 +419,15 @@ export function step(s, u, dt, env, T = TUNE) {
   if (s.mode === "climb") return climb(s, u, dt, col, T);
 
   // Rising air fills the glider by itself.
-  const lift = env.updrafts?.find((q) => (s.x - q.x) ** 2 + (s.z - q.z) ** 2 < q.r * q.r && s.y > q.y - 2 && s.y < q.h);
-  if (lift && !(s.shut > 0) && (s.mode === "air" || (s.mode === "ground" && u.jumpPressed)) && !u.crouch) { s.mode = "glide"; s.sticky = true; s.vy = Math.max(s.vy, 3); s.buffer = 0; s.events.push("updraft"); }
+  // Air that catches anybody who falls off a world in the sky never takes no for an answer.
+  const rescue = env.updrafts?.back?.(s), lift = rescue || env.updrafts?.find((q) => (s.x - q.x) ** 2 + (s.z - q.z) ** 2 < q.r * q.r && s.y > q.y - 2 && s.y < q.h);
+  if (lift && (rescue || !(s.shut > 0)) && (s.mode === "air" || (s.mode === "ground" && u.jumpPressed)) && (rescue || !u.crouch)) { s.mode = "glide"; s.sticky = true; s.vy = Math.max(s.vy, 3); s.buffer = 0; s.events.push("updraft"); }
   const wish = Math.min(1, Math.hypot(u.x, u.z)), wx = wish ? u.x / Math.hypot(u.x, u.z) : 0,
     wz = wish ? u.z / Math.hypot(u.x, u.z) : 0;
   const speed = Math.hypot(s.vx, s.vz);
 
   // Water
-  const depth = env.water ? env.water(s.x, s.z) - s.y : 0;
+  const depth = env.water ? env.water(s.x, s.z, s.y) - s.y : 0;
   if (depth > 0.95 && s.mode !== "swim") {
     s.mode = "swim";
     s.events.push("splash");

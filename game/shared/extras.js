@@ -64,7 +64,7 @@ export function starfield(w, at, salt = 0) {
   const fill = (list, n, make) => { for (const q of r.shuffle(list.slice())) { if (n <= 0) return; if (add(make(q))) n--; } };
   fill(w.ropes.filter((q) => !q.steep && near({ x: (q.a.x + q.b.x) / 2, z: (q.a.z + q.b.z) / 2 }, 0, 200)), 2, ({ a, b, sag }) => { const u = r.range(0.35, 0.65); return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u - 4 * sag * u * (1 - u) - 1, z: a.z + (b.z - a.z) * u, how: "rope" }; });
   fill(w.updrafts.filter((q) => near(q, 0, 230)), 2, (q) => ({ x: q.x, y: q.y + min(26, (q.h - q.y) * 0.62), z: q.z, how: "wind" }));
-  fill([...w.things, ...w.flora].filter((q) => q.k.shape && !q.k.soft && q.k.kind !== "isle" && near(q, 12, 170) && q.k.shape.hi[1] * q.s > 3.4), 4, (q) => { const h = w.col.ray(q.x, q.y + 70, q.z, 0, -1, 0, 80); return h && h.y > q.y + 3 && h.ny > 0.35 ? { x: q.x, y: h.y + 1, z: q.z, how: "top" } : null; });
+  fill([...w.things, ...w.flora].filter((q) => q.k.shape && !q.k.soft && q.k.kind !== "isle" && near(q, 12, 170) && q.k.shape.hi[1] * q.s > 3.4), 4, (q) => { const up = w.headroom ? w.headroom(q) : 70, h = w.col.ray(q.x, q.y + up, q.z, 0, -1, 0, up + 10); return h && h.y > q.y + 3 && h.ny > 0.35 ? { x: q.x, y: h.y + 1, z: q.z, how: "top" } : null; });
   fill(w.spots.filter((q) => near(q, 14, 190) && !["bush", "grass"].includes(q.owner)), 12 - out.length, (q) => ({ x: q.x, y: q.y + 0.75, z: q.z, how: "nook" }));
   return out.slice(0, 12).map(({ x, y, z, how }) => ({ x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, z: Math.round(z * 100) / 100, how }));
 }

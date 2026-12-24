@@ -175,7 +175,7 @@ const T = new Float32Array(N * N), W = new Float32Array(N * N);
 export function at(h, x, z) { x = clamp((x + HALF) / S, 0, N - 1.001); z = clamp((z + HALF) / S, 0, N - 1.001); const i = floor(x), j = floor(z), u = x - i, v = z - j, k = j * N + i; return (h[k] * (1 - u) + h[k + 1] * u) * (1 - v) + (h[k + N] * (1 - u) + h[k + N + 1] * u) * v; }
 
 // Rain: thousands of drops each carry a little earth downhill, leaving gullies and fans.
-function* erode(h, r) {
+export function* erode(h, r) {
   const DROPS = 42000;
   for (let q = 0; q < DROPS; q++) {
     if (q % 7000 === 0) yield 0.36 + (q / DROPS) * 0.2;

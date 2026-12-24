@@ -3,11 +3,11 @@
 import { Sculpt, Joiner, MAT, merge, ball, egg, limb, box, drum, ring, crag, frame } from "./sculpt.js";
 import { stream, clamp, mix } from "./num.js";
 const hex = (h) => [(h >> 16) & 255, (h >> 8) & 255, h & 255].map((v) => (v / 255) ** 2.2), { cos, sin, PI, sqrt, abs, max, min, floor } = Math, TAU = PI * 2;
-const tint = (c, k) => c.map((v) => clamp(v * k, 0, 1));
-const C = { rock: hex(0x87837b), red: hex(0xa8694a), pale: hex(0xb3ac9d), stone: hex(0x968e80), wood: hex(0x80634a), dark: hex(0x4d392b), bark: hex(0x66574a), birch: hex(0xc9c4b7), thatch: hex(0x8f7b57), plaster: hex(0xcdc0a5), turf: hex(0x5c6b33), glow: hex(0xffc46a), rope: hex(0xa58c62), iron: hex(0x45474a), sand: hex(0xc9b68c), straw: hex(0xb39a60), mush: hex(0xd3c6ab) };
+export const tint = (c, k) => c.map((v) => clamp(v * k, 0, 1));
+export const C = { rock: hex(0x87837b), red: hex(0xa8694a), pale: hex(0xb3ac9d), stone: hex(0x968e80), wood: hex(0x80634a), dark: hex(0x4d392b), bark: hex(0x66574a), birch: hex(0xc9c4b7), thatch: hex(0x8f7b57), plaster: hex(0xcdc0a5), turf: hex(0x5c6b33), glow: hex(0xffc46a), rope: hex(0xa58c62), iron: hex(0x45474a), sand: hex(0xc9b68c), straw: hex(0xb39a60), mush: hex(0xd3c6ab) };
 // Turf settles wherever a surface faces the sky.
-const mossy = (over = 0.72, c = C.turf, under = 99) => (x, y, z, a, b, d, m) => (y < under && b > over && (m.mat === MAT.stone || m.mat === MAT.bark) ? { mat: MAT.turf, c } : null);
-const out = (s, bounds, S, extra = {}) => { const { dress, join, far = 2.3, keep, beams, inner, ...rest } = extra; const near = s.finish(bounds, S, dress); return { mesh: indoors(merge(near, join), inner), far: far ? merge(s.finish(bounds, S * far, dress), keep, beams) : null, beams: beams ? merge(beams) : null, spots: s.spots, lights: s.lights, ...rest }; };
+export const mossy = (over = 0.72, c = C.turf, under = 99) => (x, y, z, a, b, d, m) => (y < under && b > over && (m.mat === MAT.stone || m.mat === MAT.bark) ? { mat: MAT.turf, c } : null);
+export const out = (s, bounds, S, extra = {}) => { const { dress, join, far = 2.3, keep, beams, inner, ...rest } = extra; const near = s.finish(bounds, S, dress); return { mesh: indoors(merge(near, join), inner), far: far ? merge(s.finish(bounds, S * far, dress), keep, beams) : null, beams: beams ? merge(beams) : null, spots: s.spots, lights: s.lights, ...rest }; };
 // Under a roof nothing goes mossy: mark it, and the material leaves it dry.
 const indoors = (m, inner) => { if (inner) for (let i = 0; i < m.mat.length; i++) if (inner(m.pos[i * 3], m.pos[i * 3 + 1], m.pos[i * 3 + 2])) m.mat[i] += 128; return m; };
 const wob = (r, a) => r.range(-a, a);

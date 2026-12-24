@@ -118,7 +118,7 @@
 <div id="title" hidden>
   <form>
     <div><h1>Thistle</h1></div>
-    <p class="sub">Hide and seek on a whole island, never the same twice. Go and get lost in it.</p>
+    <p class="sub">Hide and seek on islands, in the sky and under the ground, never the same twice. Go and get lost in it.</p>
     <label>Your name <input id="name" maxlength="16" autocomplete="off" placeholder="Wanderer" /></label>
     <div class="big">
       <button type="button" class="go" id="host">Play with friends<small>Open a room and send them the link</small></button>
@@ -126,7 +126,7 @@
       <button type="button" id="learn">Learn to play<small>Climb, glide, ropes and hiding, one thing at a time</small></button>
       <button type="button" id="solo">Explore or practice alone<small>Wander, find hidden critters, or race for the stars</small></button>
       <button type="button" id="tocontrols">Controls<small>Keyboard, controller and touch. Change any key</small></button>
-      <button type="button" id="daily">World of the day<small>The same island for everybody today</small></button>
+      <button type="button" id="daily">World of the day<small>The same world for everybody today</small></button>
     </div>
     <div class="error" id="error" role="alert"></div>
   </form>
@@ -136,7 +136,7 @@
   <div class="panel">
     <nav role="tablist"><h2 id="where"></h2>
       <button role="tab" data-tab="game">Game</button><button role="tab" data-tab="you">Character</button><button role="tab" data-tab="lands">Worlds</button><button role="tab" data-tab="how">How to play</button><button role="tab" data-tab="set">Settings</button>
-      <button id="resume" class="end">Back to the island</button><button id="quit">Leave</button></nav>
+      <button id="resume" class="end">Back to the game</button><button id="quit">Leave</button></nav>
     <section data-page="game">
       <div id="after" hidden><div id="results"></div><canvas id="replay" aria-label="The round again, from above"></canvas></div>
       <div id="invite"><h2>Room <span id="roomcode"></span></h2><p style="margin:4px 0 10px">Send this link. Friends open it and press Join.</p><div class="row"><input id="link" readonly aria-label="Invite link" /><button id="copy" style="flex:0 0 130px">Copy link</button></div><div class="row" style="margin-top:10px;align-items:center"><p id="checked" role="status" data-mood="wait"></p><button id="recheck" style="flex:0 0 130px">Check again</button></div></div>
@@ -145,13 +145,13 @@
         <div class="row" id="hidebox"><label>Time to hide <select id="hidet"><option value="60">1 minute</option><option value="120">2 minutes</option><option value="180">3 minutes</option><option value="300">5 minutes</option></select></label><label>Time to seek <select id="seekt"><option value="0">No limit</option><option value="300">5 minutes</option><option value="600">10 minutes</option><option value="900">15 minutes</option><option value="1500">25 minutes</option></select></label><label>Help for seekers <select id="clues"><option value="few">A little</option><option value="some">Some</option><option value="many">Plenty</option></select></label></div>
         <div class="row" id="ttag"><label>Length <select id="tagt"><option value="120">2 minutes</option><option value="240">4 minutes</option><option value="480">8 minutes</option></select></label></div>
         <label class="check"><input type="checkbox" id="even" /> Everyone moves the same, whatever their character</label>
-        <div class="row" style="justify-content:start"><button id="start" class="go" style="flex:0 1 auto;padding:13px 26px;font-size:17px">Start a round</button><button id="fresh" style="flex:0 1 auto;padding:13px 20px">Start on a new island</button></div>
+        <div class="row" style="justify-content:start"><button id="start" class="go" style="flex:0 1 auto;padding:13px 26px;font-size:17px">Start a round</button><button id="fresh" style="flex:0 1 auto;padding:13px 20px">Start in a new world</button></div>
       </div>
       <p id="waiting">The host starts the round. Explore while you wait.</p>
       <button id="end" style="justify-self:start">End this round</button>
     </section>
     <section data-page="you" hidden><h2>Character</h2><p>Each one is better at something. Change whenever you like, even in the middle of a round.</p><div id="kinds"></div><div id="knack2" class="knack" style="width:min(420px,100%)"></div><h2>Hats</h2><div id="hats"></div></section>
-    <section data-page="lands" hidden><h2>Worlds</h2><p id="worldnote"></p><button id="shareit" style="justify-self:start">Share this island</button><div class="row" id="newrow"><label>Name an island to grow it <input id="seed" maxlength="24" /></label><button id="apply" style="flex:0 0 190px">Grow a surprise island</button></div><div id="worlds"></div></section>
+    <section data-page="lands" hidden><h2>Worlds</h2><p id="worldnote"></p><button id="shareit" style="justify-self:start">Share this world</button><div id="newrow" style="display:grid;gap:14px"><div class="modes"><button id="gisle">Island<small>Forests, lakes, mountains and villages, with the sea all round.</small></button><button id="gsky">Sky islands<small>Islands floating over a sea of cloud. Fall off and the wind brings you back.</small></button><button id="gdeep">Deep caves<small>Great halls inside a mountain, with rivers, crystals and holes that let the sun in.</small></button><button id="gany">Surprise me<small>Any of the three.</small></button></div><label>Or give a name, and it always grows the same place. Start it with Sky or Deep for those kinds. <input id="seed" maxlength="24" /></label></div><div id="worlds"></div></section>
     <section data-page="how" hidden><h2>Controls</h2><div class="tabs" id="devices"><button data-kind="keys">Keyboard and mouse</button><button data-kind="pad">Controller</button><button data-kind="touch">Touch</button></div><label id="walk2" hidden>Walking <select><option value="stick">A stick under your thumb</option><option value="pads">Arrows that stay on screen</option></select></label><div id="controls"></div>
       <h2>How to play</h2>
       <p>Hiders get time to travel, then settle in. Where you are when the seekers set out becomes your den. Leave it and birds fly up for everyone to see, except once a round, when you can slip away. Be the last one found, or stay hidden until the host ends the round. The host can also set a time limit: outlast it and you win.</p>
@@ -163,7 +163,7 @@
     <section data-page="set" hidden><h2>Settings</h2><label>Picture <select id="quality"><option value="auto">Automatic, to suit this device</option><option value="0">Fast</option><option value="1">Balanced</option><option value="2">Best</option></select></label><label id="walk">Walking on a touch screen <select><option value="stick">A stick under your thumb</option><option value="pads">Arrows that stay on screen</option></select></label><label id="rumblebox" class="check" hidden><input type="checkbox" id="rumble" /> Rumble</label><p id="padnote"></p><label>Look speed <input type="range" id="sens" min="0.3" max="2.5" step="0.1" /></label><label>Volume <input type="range" id="vol" min="0" max="1" step="0.05" /></label><button id="again">Explain things on screen again</button></section>
   </div>
 </div>
-<div id="loading"><h2>Growing an island</h2><div><i></i></div></div>
+<div id="loading"><h2>Growing a world</h2><div><i></i></div></div>
 <script type="module" src="./client/main.js"></script>
 </body>
 </html>

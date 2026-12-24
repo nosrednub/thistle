@@ -15,7 +15,9 @@ export function friendsFor(w, round, from) {
   const beside = (o, gap) => { for (let k = 0; k < 10; k++) { const a = r.next() * 2 * PI, x = o.x + cos(a) * gap, z = o.z + sin(a) * gap, y = w.height(x, z), q = { x, y, z }; if (dry(q) && Math.abs(y - o.y) < 1.4 && !w.col.touches(x, y + 0.85, z, 0.42) && !w.bushes.some((b) => flat(b, q) < b.r + 0.6) && w.col.slope(x, z)[1] > 0.82) return q; } };
   const take = (kind, list, gap, n, reach) => { let left = n; for (const o of r.shuffle(list.filter((q) => flat(q, from) < reach))) { if (!left) break; const q = gap ? beside(o, gap(o)) : { x: o.x, y: o.y, z: o.z }; if (q && clear(q)) out.push({ kind, ...q }), left--; } };
   const bushes = w.bushes.filter((b) => !b.heap), trees = w.flora.filter((f) => f.k.tree && f.k.kind !== "pine"), odd = w.spots.filter((q) => !["bush", "grass", "tall grass"].includes(q.owner));
-  for (const [reach, n] of [[230, 1], [600, 2]]) { take("robin", bushes, (b) => b.r + 0.95, n, reach); take("squirrel", trees, () => 2.3, n, reach); take("jar", odd, null, n, reach); }
+  // Underground there are no birds, and nobody waits out on the hillside.
+  if (w.deep) { const below = (q) => hypot(q.x, q.z) < 230 && w.col.ray(q.x, q.y + 1.6, q.z, 0, 1, 0, 90); take("squirrel", trees.filter(below), () => 2.3, 4, 600); take("jar", odd.filter(below), null, 5, 600); }
+  else for (const [reach, n] of [[230, 1], [600, 2]]) { take("robin", bushes, (b) => b.r + 0.95, n, reach); take("squirrel", trees, () => 2.3, n, reach); take("jar", odd, null, n, reach); }
   return out.map((q, id) => ({ id, ...q, yaw: r.next() * 6.28, state: "stuck", t: 0 }));
 }
 // A place near somebody, but not on top of them
@@ -27,12 +29,14 @@ export function thank(w, f, by, h, rng) {
   else if (f.kind === "jar") { const q = wide(h, rng, 4, 12), d = max(1, flat(q, f)), l = min(d, 75); f.goal = { x: f.x + ((q.x - f.x) / d) * l, z: f.z + ((q.z - f.z) / d) * l }; }
   else {
     const near = w.flora.filter((q) => q.k.tree && flat(q, h) > 7 && flat(q, h) < 45), t = near[Math.floor(rng() * near.length)], g = t ? { x: t.x, z: t.z, up: 4 } : wide(h, rng, 10, 18);
-    Object.assign(f, { x: g.x, z: g.z, y: max(w.height(g.x, g.z), w.water(g.x, g.z)) + (g.up || 0.2), goal: { x: g.x, z: g.z }, state: "sing" });
+    Object.assign(f, { x: g.x, z: g.z, y: (t ? t.y : max(w.height(g.x, g.z), w.water(g.x, g.z), h.y - 3)) + (g.up || 0.2), goal: { x: g.x, z: g.z }, state: "sing" });
   }
+  f.goal.y = h.y;
 }
 // Once freed. leader is where the one who helped is now. True when it has gone for good.
 export function lead(w, f, leader, dt) {
-  f.t += dt; const floor = (x, z) => max(w.height(x, z), w.water(x, z));
+  // Over open sky there is no floor, so it keeps to the height of whoever it is looking for
+  f.t += dt; const floor = (x, z) => { const y = max(w.under ? w.under(x, z, f.y + 3) : w.height(x, z), w.water(x, z)); return y > -20 ? y : f.goal.y - 2; };
   if (!f.goal) { f.y += dt * 4; return f.t > 5; }
   if (f.kind === "squirrel") return f.t > 75;
   const d = flat(f, f.goal), bird = f.kind === "robin";

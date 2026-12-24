@@ -2,6 +2,7 @@
 // watching the round again afterwards.
 import { N, S, HALF, REGIONS } from "../shared/world.js";
 import { coat } from "./rabbit.js";
+import { chartCaves } from "./deep.js";
 
 const PX = 2, SIZE = N * PX, { min, max, hypot, PI } = Math, rgb = (h) => [(h >> 16) & 255, (h >> 8) & 255, h & 255];
 const TONE = { deepwood: 0x6f8f55, birch: 0xc2b25c, blossom: 0xd9b0a8, vale: 0xa9c06c, heath: 0xb0a573, marsh: 0x8e9f6c, mesa: 0xd39a66, glen: 0x7fa79a, coast: 0xb9c486, peaks: 0xa9aba0 };
@@ -20,12 +21,15 @@ export class Chart {
         q = [0, 1, 2].map((n) => { let v = t[n]; v += ([232, 214, 170][n] - v) * sand; v += ([246, 248, 250][n] - v) * snow; v = v * lit; return v + ([226, 200, 152][n] - v) * p; });
         if (Math.floor(y / 20) !== Math.floor(e / 20) || Math.floor(y / 20) !== Math.floor(s / 20)) q = q.map((v) => v * 0.9);
       }
+      // Up among the clouds: pale air, darker beneath the islands, and an inked edge
+      if (w.sky) { const e = w.sky.brink[k], b = w.sky.brink[max(0, k - 3 * N - 3)]; if (e < 0) { const u = 0.5 + 0.5 * Math.sin(i * 0.11 + 3 * Math.sin(j * 0.07)) * Math.sin(j * 0.13 + 2 * Math.sin(i * 0.05)), d = b > 0 ? 34 : 0; q = [206 + 22 * u - d, 218 + 16 * u - d, 230 + 10 * u - d * 0.7]; } else if (e < 2.2) q = q.map((v) => v * 0.62); }
       img.data.set([q[0], q[1], q[2], 255], k * 4);
     }
     k2.putImageData(img, 0, 0);
     g.imageSmoothingQuality = "high"; g.drawImage(small, 0, 0, SIZE, SIZE);
     const X = (v) => ((v + HALF) / S) * PX;
-    for (const f of w.flora) { if (!f.k.tree) continue; const x = X(f.x), y = X(f.z), r = f.k.kind === "pine" ? 1.9 : 2.7; g.fillStyle = "#2a332822"; g.beginPath(); g.arc(x + 0.8, y + 1, r, 0, 7); g.fill(); g.fillStyle = f.k.kind === "pine" ? "#3f6550" : CROWN[w.regions[f.g].kind]; g.beginPath(); if (f.k.kind === "pine") (g.moveTo(x, y - 3), g.lineTo(x + 2, y + 1.6), g.lineTo(x - 2, y + 1.6)); else g.arc(x, y, r, 0, 7); g.fill(); }
+    if (w.deep) chartCaves(g, w, X, PX / S);
+    for (const f of w.flora) { if ((w.deep && w.deep.under[Math.round((f.z + HALF) / S) * N + Math.round((f.x + HALF) / S)] && f.out) || !f.k.tree) continue; const x = X(f.x), y = X(f.z), r = f.k.kind === "pine" ? 1.9 : 2.7; g.fillStyle = "#2a332822"; g.beginPath(); g.arc(x + 0.8, y + 1, r, 0, 7); g.fill(); g.fillStyle = f.k.kind === "pine" ? "#3f6550" : CROWN[w.regions[f.g].kind]; g.beginPath(); if (f.k.kind === "pine") (g.moveTo(x, y - 3), g.lineTo(x + 2, y + 1.6), g.lineTo(x - 2, y + 1.6)); else g.arc(x, y, r, 0, 7); g.fill(); }
     g.strokeStyle = "#4a3a2a66"; g.lineWidth = 0.9; for (const q of w.ropes) if (!q.steep) (g.beginPath(), g.moveTo(X(q.a.x), X(q.a.z)), g.lineTo(X(q.b.x), X(q.b.z)), g.stroke());
     for (const t of w.things) { const x = X(t.x), y = X(t.z), k = t.k.kind, n = 1; g.strokeStyle = "#3a2c22"; g.lineWidth = 0.8;
       if (["cottage", "burrow", "tent", "stall"].includes(k)) { const r = k === "cottage" ? 5 : 3.4; g.fillStyle = k === "burrow" ? "#6d8f4a" : "#b5563a"; g.beginPath(); g.moveTo(x - r, y); g.lineTo(x, y - r * 0.95); g.lineTo(x + r, y); g.fill(); g.stroke(); g.fillStyle = "#f1e3c6"; g.fillRect(x - r * 0.7, y, r * 1.4, r * 0.8); g.strokeRect(x - r * 0.7, y, r * 1.4, r * 0.8); }
@@ -34,12 +38,13 @@ export class Chart {
       else if (["cave", "arch", "ruin", "pile", "spires", "stones", "wreck"].includes(k)) { g.fillStyle = k === "wreck" ? "#7d5a3c" : "#a39a8c"; g.beginPath(); g.arc(x, y, 4.4, PI, 0); g.lineTo(x + 4.4, y + 2.6); g.lineTo(x - 4.4, y + 2.6); g.closePath(); g.fill(); g.stroke(); if (k === "cave" || k === "arch") { g.fillStyle = "#2c2622"; g.beginPath(); g.arc(x, y + 0.6, 2.1, PI, 0); g.lineTo(x + 2.1, y + 2.6); g.lineTo(x - 2.1, y + 2.6); g.fill(); } }
       else if (k === "isle") { g.fillStyle = "#ffffff66"; g.beginPath(); g.ellipse(x + 3, y + 4, 9, 5, 0, 0, 7); g.fill(); g.fillStyle = "#8fae5c"; g.beginPath(); g.ellipse(x, y - 3, 7, 4.4, 0, 0, 7); g.fill(); g.stroke(); }
     }
-    g.fillStyle = "#e9f8ff"; for (const u of w.updrafts) (g.beginPath(), g.arc(X(u.x), X(u.z), 1.8, 0, 7), g.fill());
+    if (w.sky) for (const t of w.things) if (t.k.kind === "skyship") { const x = X(t.x), y = X(t.z); g.save(); g.translate(x, y); g.rotate(-t.yaw); g.fillStyle = "#7d5a3c"; g.strokeStyle = "#3a2c22"; g.beginPath(); g.ellipse(0, 0, 3, 8.5, 0, 0, 7); g.fill(); g.stroke(); g.fillStyle = "#efe2c4"; g.beginPath(); g.ellipse(0, 0, 1.8, 6, 0, 0, 7); g.fill(); g.restore(); }
+    g.fillStyle = w.sky ? "#5f9fc4" : "#e9f8ff"; for (const u of w.updrafts) (g.beginPath(), g.arc(X(u.x), X(u.z), 1.8, 0, 7), g.fill());
   }
   // v: { x, z, m } centre and metres across. o: what to draw on top.
   draw(g, W, H, v, o = {}) {
     const k = W / v.m, X = (x) => (x - v.x) * k + W / 2, Z = (z) => (z - v.z) * k + H / 2, u = o.unit || 1, w = this.w;
-    g.save(); g.fillStyle = "#5480a0"; g.globalAlpha = 1; g.fillStyle = "rgb(84,128,142)"; g.fillRect(0, 0, W, H);
+    g.save(); g.fillStyle = "#5480a0"; g.globalAlpha = 1; g.fillStyle = w.sky ? "rgb(217,226,235)" : "rgb(84,128,142)"; g.fillRect(0, 0, W, H);
     g.imageSmoothingQuality = "high"; g.drawImage(this.base, X(-HALF - S / 2), Z(-HALF - S / 2), N * S * k, N * S * k);
     const disc = (x, z, r, fill, line, lw = 2) => { g.beginPath(); g.arc(X(x), Z(z), r, 0, 7); if (fill) (g.fillStyle = fill), g.fill(); if (line) (g.strokeStyle = line), (g.lineWidth = lw * u), g.stroke(); };
     g.textAlign = "center"; g.lineJoin = "round";
@@ -52,10 +57,10 @@ export class Chart {
     if (o.names) for (const q of o.rumours || []) if (q.r * k > 52 * u) fit(q.text, X(q.x), Z(q.z) - q.r * k + 20 * u, 13.5, "#a33c0c", undefined, "700");
     if (o.names) {
       for (const q of o.fires || []) if (q.meet) fit(q.name, X(q.x), Z(q.z) + 24 * u, 12, "#7a3512", undefined, "700");
-      for (const q of w.regions) [0, 22, -22].some((o) => fit(q.name, X(q.x), Z(q.z) + o * u, 18, "#4a3524", undefined, "italic 600"));
-      if (k > 0.75) for (const q of w.places) fit(q.name, X(q.x), Z(q.z) + 19 * u, 12.5, "#3a2c22", undefined, "600");
+      for (const q of w.regions) if (!q.quiet && (!q.small || k > 1.1)) [0, 22, -22].some((o) => fit(q.name, X(q.x), Z(q.z) + (o - (w.deep ? 12 : 0)) * u, q.small ? 13 : w.deep ? 16 : 18, "#4a3524", undefined, "italic 600"));
+      if (k > 0.75) for (const q of w.places) if (q.kind !== "secret" && q.kind !== "small" && (!w.deep || v.m < 330 || q.kind === "mouth")) fit(q.name, X(q.x), Z(q.z) + 19 * u, 12.5, "#3a2c22", undefined, "600");
     }
-    for (const q of o.fires || []) { const x = X(q.x), y = Z(q.z), r = (q.meet ? 11 : 8) * u; g.globalAlpha = q.found || q.meet ? 1 : 0.55; if (q.meet) disc(q.x, q.z, r * 1.35, "#ffcf5a55", "#c8662a", 2); g.fillStyle = q.found || q.meet ? "#e8792b" : "#7c7266"; g.strokeStyle = "#fff8e6"; g.lineWidth = 2 * u; g.beginPath(); g.moveTo(x, y - r); g.bezierCurveTo(x + r * 1.1, y - r * 0.1, x + r * 0.7, y + r * 0.9, x, y + r * 0.9); g.bezierCurveTo(x - r * 0.7, y + r * 0.9, x - r * 1.1, y - r * 0.1, x, y - r); g.fill(); g.stroke(); if (o.names && k > 0.75 && q.found && !q.meet) fit(q.name, x, y + 24 * u, 12, "#7a3512", undefined, "700"); g.globalAlpha = 1; }
+    for (const q of o.fires || []) { const x = X(q.x), y = Z(q.z), r = (q.meet ? 11 : 8) * u; g.globalAlpha = q.found || q.meet ? 1 : 0.55; if (q.meet) disc(q.x, q.z, r * 1.35, "#ffcf5a55", "#c8662a", 2); g.fillStyle = q.found || q.meet ? "#e8792b" : "#7c7266"; g.strokeStyle = "#fff8e6"; g.lineWidth = 2 * u; g.beginPath(); g.moveTo(x, y - r); g.bezierCurveTo(x + r * 1.1, y - r * 0.1, x + r * 0.7, y + r * 0.9, x, y + r * 0.9); g.bezierCurveTo(x - r * 0.7, y + r * 0.9, x - r * 1.1, y - r * 0.1, x, y - r); g.fill(); g.stroke(); if (o.names && k > 0.75 && q.found && !q.meet && !w.deep) fit(q.name, x, y + 24 * u, 12, "#7a3512", undefined, "700"); g.globalAlpha = 1; }
     // An animal in need: a paw on a green ground. One that is leading you: the same on gold.
     for (const q of o.friends || []) { const x = X(q.x), y = Z(q.z); disc(q.x, q.z, 9.5 * u, q.free ? "#f2b632" : "#3f8a4c", "#fff8e6", 2); g.fillStyle = "#fff8e6"; for (const [a, b, r, s] of [[0, 2.2, 3.5, 2.7], [-4, -1.4, 1.5, 1.9], [-1.5, -4, 1.5, 1.9], [1.5, -4, 1.5, 1.9], [4, -1.4, 1.5, 1.9]]) (g.beginPath(), g.ellipse(x + a * u, y + b * u, r * u, s * u, 0, 0, 7), g.fill()); }
     for (const q of o.stars || []) { const x = X(q.x), y = Z(q.z), r = 8 * u; g.beginPath(); for (let i = 0; i < 10; i++) { const a = (i / 10) * 2 * PI - PI / 2, d = i % 2 ? r * 0.45 : r; g[i ? "lineTo" : "moveTo"](x + Math.cos(a) * d, y + Math.sin(a) * d); } g.closePath(); g.fillStyle = "#ffcf4a"; g.strokeStyle = "#7a4a10"; g.lineWidth = 1.6 * u; g.fill(); g.stroke(); }

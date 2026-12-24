@@ -12,7 +12,7 @@ Third-person hide-and-seek, tag, star hunts and sardines on a whole generated is
 | `npm run game:test` | Movement, room rules, and every hiding place and rope. `SEEDS=Amber,Moss` picks the worlds |
 | `npm run game:build` | Static site in `dist-game/` |
 
-Every visit and every refresh grows a new island. Add `?seed=Moss` to start on a given one; the page then drops the name from its address, so a refresh moves on. `/dev/look.html?seed=Moss` shows any point of one, and `/dev/rabbit.html` shows the characters.
+Every visit and every refresh grows a new world: an island, islands in the sky, or caves inside a mountain. A name that starts with Sky or Deep always gives that kind, and the Worlds page in the menu lets the host choose. A first visit, or an old tablet, gets an ordinary island. Add `?seed=Moss` to start on a given one; the page then drops the name from its address, so a refresh moves on. `/dev/look.html?seed=Moss` shows any point of one, and `/dev/rabbit.html` shows the characters.
 
 ## Controls
 

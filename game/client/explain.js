@@ -44,6 +44,8 @@ const CHARM = {
 const FIRST = [
   ["glass", (s) => s.touch === "pads", "Drag anywhere away from the arrows to look. Tap the small map to open it. The menu is there too."],
   ["glass", (s) => s.touch === "stick", "Touch the left side anywhere to walk, and drag the right side to look. Tap the small map to open it. The menu is there too."],
+  ["sky", (s) => s.sky, "These islands float. Cross by rope, stepping stones, rising wind or your leaf. If you fall, the wind over the clouds carries you back up."],
+  ["deep", (s) => s.deep, "You are inside a mountain. The pale paths on your map join its halls, and the dark arches lead outside."],
   ["area", (s) => s.seeking && s.area, "The orange circles on your map are search areas. Somebody is hiding inside each one, and they shrink as time passes. The arrow leads to the nearest."],
   ["warm", (s) => s.seeking && s.warm, "The bars under the clock show how warm your wisp is. More bars mean somebody hiding is closer."],
   ["den", (s) => s.hiding && s.den, "This is your den, the green circle on your map. If you leave it, birds fly up and give you away. You may slip away once a round."],

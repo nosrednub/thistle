@@ -5,7 +5,7 @@ import { makeLand, at, N, S, HALF, REGIONS } from "./land.js";
 import { MAKE, make } from "./kinds.js";
 import { leaning } from "./things.js";
 import { extras } from "./extras.js";
-import { realmOf } from "./realm.js";
+import { realmOf, anyRealm, PREFIX } from "./realm.js";
 import { growSky } from "./sky.js";
 import { growDeep } from "./deep.js";
 import { stream, Noise, clamp, mix, smooth } from "./num.js";
@@ -13,7 +13,7 @@ export { stream, N, S, HALF, REGIONS };
 export const VERSION = 6, LOW = 0.72, TALL = 1.25;
 const { sin, cos, PI, hypot, floor } = Math, far = (a, b) => hypot(a.x - b.x, a.z - b.z);
 const FIRST = ["Whisper", "Amber", "Thistle", "Hollow", "Moon", "Bramble", "Fern", "Ember", "Willow", "Silver", "Honey", "Raven", "Clover", "Mist", "Starling", "Juniper"], LAST = ["isle", "reach", "haven", "mere", "holm", "wold", "crest", "vale", "shore", "wick", "rock", "wind"];
-export const newSeed = (rng = Math.random) => { const p = (a) => a[floor(rng() * a.length)]; return `${p(FIRST)}${p(LAST)} ${floor(rng() * 900) + 100}`; };
+export const newSeed = (rng = Math.random, kind = anyRealm(rng)) => { const p = (a) => a[floor(rng() * a.length)]; return `${PREFIX[kind]}${p(FIRST)}${p(LAST)} ${floor(rng() * 900) + 100}`; };
 export const MOODS = [
   { name: "Golden evening", sun: [0.74, 0.36, 0.42], light: 0xffc68c, power: 5.8, sky: [0x4a7cb4, 0xf2cda4], fog: 0xd9bf9c, far: 0x9aa9b4, ground: 0x5a5138, fill: 0.95, gain: 2.05 },
   { name: "Bright morning", sun: [0.45, 0.62, -0.5], light: 0xffe4be, power: 5.0, sky: [0x4d6f90, 0xc4cdcc], fog: 0xbfc4bb, far: 0x8c9fab, ground: 0x565a3c, fill: 0.85, gain: 1.36 },
@@ -39,15 +39,15 @@ const WANTS = [
 ];
 // Red rock belongs to the red country: the last few shapes of each kind are cut from it
 const stone = (kind, v, grey, all) => (kind === "mesa" ? grey + (v % (all - grey)) : v % grey);
-const EACH = { cottage: 5, burrow: 2, cave: 3, boulder: 6, pile: 3, scar: 6, mushroom: 6, oak: 4, pine: 4, birch: 3, willow: 2, palm: 2, snag: 2, log: 3, pumpkin: 2, treehouse: 2, elder: 2, arch: 2, spires: 2, hay: 2 };
+export const EACH = { cottage: 5, burrow: 2, cave: 3, boulder: 6, pile: 3, scar: 6, mushroom: 6, oak: 4, pine: 4, birch: 3, willow: 2, palm: 2, snag: 2, log: 3, pumpkin: 2, treehouse: 2, elder: 2, arch: 2, spires: 2, hay: 2 };
 // trees per region: [kind, how often], and spacing in metres
-const FLORA = {
+export const FLORA = {
   deepwood: { gap: 6.2, fill: 0.86, mix: [["oak", 5], ["pine", 4], ["snag", 0.5], ["log", 0.35], ["bush", 3], ["boulder", 0.4]] }, birch: { gap: 6.8, fill: 0.66, mix: [["birch", 7], ["bush", 2], ["log", 0.25], ["boulder", 0.4]] },
   blossom: { gap: 8.6, fill: 0.55, mix: [["oak", 5], ["bush", 2.4], ["boulder", 0.4]] }, vale: { gap: 13, fill: 0.36, mix: [["oak", 3], ["bush", 3], ["hay", 0.5], ["boulder", 0.4]] }, heath: { gap: 12, fill: 0.36, mix: [["bush", 4], ["boulder", 2.4], ["snag", 0.8], ["pine", 0.8]] },
   marsh: { gap: 9, fill: 0.5, mix: [["willow", 5], ["snag", 1.4], ["bush", 1.6], ["log", 0.4]] }, glen: { gap: 8.2, fill: 0.62, mix: [["mushroom", 6], ["bush", 1.2], ["pine", 0.8], ["log", 0.25]] }, mesa: { gap: 13, fill: 0.32, mix: [["snag", 1], ["boulder", 3], ["bush", 1.6], ["palm", 1]] },
   coast: { gap: 12, fill: 0.36, mix: [["pine", 2], ["bush", 3], ["boulder", 1.6]] }, peaks: { gap: 9.5, fill: 0.42, mix: [["pine", 6], ["boulder", 3], ["snag", 0.4]] },
 };
-const GRASS = { vale: 1, heath: 0.8, birch: 0.75, blossom: 0.85, deepwood: 0.42, coast: 0.85, marsh: 0.75, glen: 0.6, mesa: 0.18, peaks: 0.25 };
+export const GRASS = { vale: 1, heath: 0.8, birch: 0.75, blossom: 0.85, deepwood: 0.42, coast: 0.85, marsh: 0.75, glen: 0.6, mesa: 0.18, peaks: 0.25 };
 
 export function* growWorld(seed) {
   seed = String(seed);
@@ -200,7 +200,7 @@ export const idx = (x, z) => clamp(floor((z + HALF) / S + 0.5), 0, N - 1) * N + 
 function level(wet, h, x, z) { x = clamp((x + HALF) / S, 0, N - 1.001); z = clamp((z + HALF) / S, 0, N - 1.001); const i = floor(x), j = floor(z), k = j * N + i; let s = 0, m = 0; for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const v = wet[k + a + b * N]; if (v > 0.05) { const w = (1 - Math.abs(x - i - a)) * (1 - Math.abs(z - j - b)) + 1e-4; s += v * w; m += w; } } return m ? s / m : 0; }
 export function ropeAt(q, u) { const { a, b, sag } = q; return { x: mix(a.x, b.x, u), y: mix(a.y, b.y, u) - 4 * sag * u * (1 - u), z: mix(a.z, b.z, u) }; }
 export function fitsLow(col, x, y, z) { return ![0.33, 0.39].some((c) => col.touches(x, y + c + 0.02, z, 0.29)); }
-function settle(col, s) {
+export function settle(col, s) {
   for (const [a, b] of [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3], [0.5, 0.4], [-0.5, -0.4], [0.5, -0.4], [-0.5, 0.4]]) for (const up of [0.7, 1.4]) { const x = s.x + a, z = s.z + b, g = col.ray(x, s.y + up, z, 0, -1, 0, up + 1.2); if (g && g.ny > 0.6 && fitsLow(col, x, g.y + 0.03, z)) return { ...s, x, y: g.y + 0.02, z }; }
   return null;
 }

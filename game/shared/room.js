@@ -19,7 +19,7 @@ import { FRIENDS, HELP, friendsFor, thank, lead } from "./friends.js";
 import { within, lodge, shelter, leaning, lying, doorway, at as beside, facing, grips, DRAUGHT } from "./things.js";
 
 // Which rules this is. Islands have a VERSION of their own, so a change here never alters one.
-export const RULES = 10, NEAR = 150, GONE = 60;
+export const RULES = 11, NEAR = 150, GONE = 60;
 export const DEN = 12, SLIP = 60, FROST = 75, FIND_RANGE = 1.8, TAG_RANGE = 1.6, ARM_RANGE = 3.4;
 export const HEAT = [420, 260, 160, 90, 45, 20]; // metres; closer than each is one step warmer
 const SEARCH = 0.8, SENSE = 3, CHEST = 0.7, PRINTS = 80, SIGHT = 190;
@@ -41,7 +41,8 @@ export class Room {
     this.enter(world || makeWorld(this.settings.seed));
   }
   enter(world) { this.world = world; this.print = fingerprint(world); this.used.clear(); this.meet = world.hearths[0]; this.tidy(); }
-  clue() { return CLUES[this.humans().length < 2 ? "many" : this.settings.clues] || CLUES.some; }
+  // The caves are smaller than an island, so their search areas are too.
+  clue() { const c = CLUES[this.humans().length < 2 ? "many" : this.settings.clues] || CLUES.some; return this.world.deep ? [c[0] * 0.55, ...c.slice(1)] : c; }
   humans() { return [...this.players.values()].filter((p) => !p.bot); }
   // The campfire that is least far for everybody.
   gathering() { const all = this.humans(), far = (h) => all.reduce((t, p) => t + flat(p.s, h), 0); this.meet = all.length ? this.world.hearths.reduce((a, b) => (far(b) < far(a) ? b : a)) : this.world.hearths[0]; }
@@ -119,7 +120,7 @@ export class Room {
     this.phase = "load"; this.ends = Infinity; this.ring = null; this.stars = null; this.then = then;
     this.coming = String(seed).slice(0, 24);
     for (const p of [...this.players.values()]) p.bot ? this.players.delete(p.id) : (p.role = "free");
-    this.waiting = new Set([...this.players.keys()]); this.late = this.time + 40; this.next = null;
+    this.waiting = new Set([...this.players.keys()]); this.late = this.time + 90; this.next = null;
     this.all({ type: "world", seed: this.coming });
     this.roster();
     const w = this.grow(this.coming), want = this.coming, take = (w) => { if (this.coming === want && this.phase === "load") (this.next = w), this.settle0(); };
@@ -243,7 +244,7 @@ export class Room {
       if (this.col.clear(a.x, a.y + up, a.z, b.x + sx * w, b.y + to, b.z + sz * w)) return true;
     return false;
   }
-  leafy(s) { return (s.y - this.world.height(s.x, s.z) < 0.4 && this.world.grassAt(s.x, s.z) > 0.75) || this.pads(s) || this.world.bushes.some((q) => Math.abs(q.x - s.x) < 2 && far(q, s) < q.r + 0.1); }
+  leafy(s) { return (Math.abs(s.y - this.world.height(s.x, s.z)) < 0.4 && this.world.grassAt(s.x, s.z) > 0.75) || this.pads(s) || this.world.bushes.some((q) => Math.abs(q.x - s.x) < 2 && far(q, s) < q.r + 0.1); }
 
   // Under the lily pads, with only bubbles to show for it
   pads(s) { return this.world.lilies.some((q) => flat(q, s) < q.r && s.y < q.y - 1); }

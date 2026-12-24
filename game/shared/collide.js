@@ -7,7 +7,7 @@ const Q = [0, 0, 0];
 // the very points that are drawn.
 const V9 = new Float32Array(9), N3 = new Float32Array(3);
 export class Shape {
-  constructor(pos, idx, bounce = null) {
+  constructor(pos, idx, bounce = null, cell = 0) {
     const n = idx.length / 3, lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9], flat = new Uint8Array(n);
     this.pos = pos; this.idx = idx; this.tags = bounce ? new Uint8Array(n) : null;
     for (let i = 0; i < n; i++) {
@@ -19,7 +19,7 @@ export class Shape {
     this.count = n; this.lo = lo; this.hi = hi;
     this.r = Math.hypot(Math.max(-lo[0], hi[0]), Math.max(-lo[2], hi[2]));
     const size = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
-    const c = (this.c = Math.max(0.5, Math.min(1.6, size / 24)));
+    const c = (this.c = cell || Math.max(0.5, Math.min(1.6, size / 24)));
     this.d = [0, 1, 2].map((a) => Math.max(1, Math.ceil((hi[a] - lo[a]) / c + 1e-6)));
     const [X, Y, Z] = this.d, start = (this.start = new Uint32Array(X * Y * Z + 1)), t = V9;
     const each = (i, fn) => {
@@ -206,7 +206,7 @@ export class Collider {
 }
 const T = new Float32Array(9);
 // Distance along a ray to one triangle, or -1.
-function strike(t, k, ox, oy, oz, dx, dy, dz) {
+export function strike(t, k, ox, oy, oz, dx, dy, dz) {
   const ax = t[k + 3] - t[k], ay = t[k + 4] - t[k + 1], az = t[k + 5] - t[k + 2], bx = t[k + 6] - t[k], by = t[k + 7] - t[k + 1], bz = t[k + 8] - t[k + 2],
     px = dy * bz - dz * by, py = dz * bx - dx * bz, pz = dx * by - dy * bx, det = ax * px + ay * py + az * pz;
   if (Math.abs(det) < 1e-9) return -1;
