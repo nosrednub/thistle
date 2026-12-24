@@ -28,11 +28,12 @@ The game notices whether you are using a keyboard, a gamepad or a touch screen, 
 | Dive from the surface. Hold to swim down, and hold jump to swim up. Look down or up and swim to go that way | C, Space | B, A | Dive, Swim down, Swim up |
 | Pick up, take the oars, sit by a fire, shut a door | E | X | Tap the thing, or the label over it |
 | Hide under what you carry | C or E | B or X | Tap the label |
-| Set it down, throw, ask the wisp, lunge, wave | Click or F | RT or Y | Tap the label or button |
+| Set it down, throw, ask the wisp, lunge, wave | Click or R | RT or Y | Tap the label or button |
 | Slip away, once a round | Q | LB | Slip away |
 | Charms | 1 2 3 | D-pad down, left, right | Tap one |
 | Map | M or Tab | View | Tap the small map |
-| Menu | Esc | Menu | On the map |
+| Menu, and back again | Esc | Menu | Menu, beside the small map |
+| Full screen | F | | In the menu |
 | Start a round, for the host | Enter | D-pad up | Start |
 
 Press something twice with no effect and the game says why, and points at the nearest thing that would work. New marks on the screen and the map are explained the first time they appear, the map has a key beside it, and How to play lists them all.
@@ -48,6 +49,8 @@ If you are wedged somewhere and keep trying to move, the game puts you on open g
 3. Send the link. Keep the game open on the host's screen, since the room lives there. If the host leaves, somebody else takes over.
 
 If somebody is told the versions differ, both of you reload the page. An older iPad starts on the Fast picture.
+
+Everybody needs the same version of the game. A page looks for a newer one when it opens, when somebody comes back to the front page, and before a room is opened or joined. It then loads the new one and carries on by itself (`client/fresh.js`). If the host's page is the old one and nobody else is in the room, it updates and opens the same room again. If friends are there, the menu offers to bring everybody along.
 
 ## Characters
 

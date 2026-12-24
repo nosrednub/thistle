@@ -1,8 +1,8 @@
 // Keyboard and mouse, gamepad, or fingers: all reduced to one shape for the controller.
 // kind is whichever was used last, and everything on screen speaks its language.
 // Every action, and what does it to begin with. Any of them can be changed on the controls page.
-export const ACTIONS = ["up", "down", "left", "right", "jump", "drop", "hide", "act", "use", "slip", "c1", "c2", "c3", "map", "start", "menu"];
-export const KEYS = { up: ["KeyW", "ArrowUp"], down: ["KeyS", "ArrowDown"], left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"], jump: ["Space"], drop: ["ShiftLeft", "ShiftRight"], hide: ["KeyC"], act: ["KeyE"], use: ["Mouse0", "KeyF"], slip: ["KeyQ"], map: ["KeyM", "Tab"], start: ["Enter"], c1: ["Digit1"], c2: ["Digit2"], c3: ["Digit3"] };
+export const ACTIONS = ["up", "down", "left", "right", "jump", "drop", "hide", "act", "use", "slip", "c1", "c2", "c3", "map", "start", "menu", "full"];
+export const KEYS = { up: ["KeyW", "ArrowUp"], down: ["KeyS", "ArrowDown"], left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"], jump: ["Space"], drop: ["ShiftLeft", "ShiftRight"], hide: ["KeyC"], act: ["KeyE"], use: ["Mouse0", "KeyR"], slip: ["KeyQ"], map: ["KeyM", "Tab"], start: ["Enter"], c1: ["Digit1"], c2: ["Digit2"], c3: ["Digit3"], full: ["KeyF"] };
 export const PAD = { jump: [0], hide: [1], act: [2], use: [7, 3], slip: [4], drop: [6, 5, 10], map: [8], menu: [9], start: [12], c1: [13], c2: [14], c3: [15] };
 const WORDS = { Space: "Space", Enter: "Enter", Tab: "Tab", ShiftLeft: "Shift", ShiftRight: "Shift", Backspace: "Backspace", CapsLock: "Caps Lock", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Mouse0: "Click", Mouse1: "Middle click", Mouse2: "Right click", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/", Backslash: "\\", Backquote: "`" };
 export const keyName = (code) => WORDS[code] || code.replace(/^(Key|Digit)/, "").replace(/^Numpad/, "Num ");
@@ -12,8 +12,11 @@ export const BUTTONS = {
   playstation: ["Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Create", "Options", "L3", "R3", ...DPAD],
   nintendo: ["B", "A", "Y", "X", "L", "R", "ZL", "ZR", "Minus", "Plus", "Left stick press", "Right stick press", ...DPAD],
 };
-const GLASS = { move: "the arrows", look: "a drag anywhere else", jump: "Jump", drop: "Let go", hide: "Hide", act: "the button that appears", use: "the button that appears", slip: "Slip away", map: "the small map", menu: "Menu, on the map", start: "Start", c1: "Frost", c2: "Echo", c3: "Feather" };
-const read = (k, base) => { try { const had = JSON.parse(localStorage[k] || "{}"); return Object.fromEntries(Object.entries(base).map(([a, v]) => [a, Array.isArray(had[a]) ? had[a] : v])); } catch { return { ...base }; } };
+const GLASS = { move: "the arrows", look: "a drag anywhere else", jump: "Jump", drop: "Let go", hide: "Hide", act: "the button that appears", use: "the button that appears", slip: "Slip away", map: "the small map", menu: "Menu, by the small map", start: "Start", c1: "Frost", c2: "Echo", c3: "Feather", full: "Full screen, in the menu" };
+// Keys somebody chose before there was a full screen key: F was the spare one for using things, and is
+// taken from there. If they had made it the only key for something, it stays theirs.
+export const merge = (had, base) => { const b = Object.fromEntries(Object.entries(base).map(([a, v]) => [a, Array.isArray(had[a]) ? [...had[a]] : [...v]])); if (base.full && !had.full) for (const a in b) if (a !== "full" && b[a].includes("KeyF")) b[a].length > 1 ? (b[a] = b[a].filter((c) => c !== "KeyF")) : (b.full = []); return b; };
+const read = (k, base) => { try { return merge(JSON.parse(localStorage[k] || "{}"), base); } catch { return { ...base }; } };
 
 export const brand = (id = "") => (/xbox|045e|xinput/i.test(id) ? "xbox" : /054c|sony|playstation|dualsense|dualshock|wireless controller/i.test(id) ? "playstation" : /057e|nintendo|joy-?con|pro controller/i.test(id) ? "nintendo" : "xbox");
 // Which axes are the sticks? Browsers agree on the layout only for controllers they know. For the
@@ -30,12 +33,14 @@ export class Input {
     this.sens = +(localStorage.sens || 1); this.shake = localStorage["hs.rumble"] !== "0";
     this.kind = matchMedia("(pointer: coarse)").matches ? "touch" : "keys"; this.brand = "xbox";
     this.canvas = canvas; this.active = false; this.repeat = 0; this.catching = null; this.pads = localStorage["hs.pads"] === "pads";
-    this.onkind = this.onpad = this.onnav = this.onbutton = this.onkeys = this.ontry = null; this.load();
+    this.onkind = this.onpad = this.onnav = this.onbutton = this.onkeys = this.ontry = this.onfull = null; this.load();
     addEventListener("keydown", (e) => {
       if (this.catching?.kind === "keys") { e.preventDefault(); e.stopImmediatePropagation(); return this.caught(e.code === "Escape" ? null : e.code); }
       const k = this.keys[e.code];
       if (!["Meta", "Control", "Alt", "Shift"].includes(e.key) || k) this.use("keys");
       if (e.target.closest?.("input,select") || e.metaKey || e.ctrlKey) return;
+      // Browsers only allow this from the key press itself, so it cannot wait for the next picture
+      if (k === "full") { e.preventDefault(); if (!e.repeat) this.onfull?.(); if (!this.active && !e.repeat) this.ontry?.(k); return; }
       if (!this.active) return void (k && !e.repeat && this.ontry?.(k));
       if (!k) return;
       e.preventDefault();

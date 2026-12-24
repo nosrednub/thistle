@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rank, aged, TIERS, Pace } from "../client/device.js";
-import { brand, sticks, ACTIONS, KEYS, PAD, BUTTONS } from "../client/input.js";
+import { brand, sticks, merge, ACTIONS, KEYS, PAD, BUTTONS } from "../client/input.js";
+import { scriptIn } from "../client/fresh.js";
 test("a first guess that suits the device", () => {
   const on = (name, more) => rank({ name, memory: 16, cores: 10, touch: false, small: false, ...more });
   assert.equal(on("ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Pro)"), 2); assert.equal(on("ANGLE (NVIDIA, NVIDIA GeForce RTX 3070)"), 2); assert.equal(on("ANGLE (Intel, Intel(R) UHD Graphics 620)", { memory: 8, cores: 8 }), 1); assert.equal(on("ANGLE (Intel, Intel(R) HD Graphics)", { memory: 4, cores: 4 }), 0);
@@ -13,7 +14,7 @@ test("a gamepad is called by its own names, and its sticks are found even when t
   assert.equal(brand("DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)"), "playstation"); assert.equal(brand("Pro Controller (Vendor: 057e Product: 2009)"), "nintendo"); assert.equal(brand("Xbox Wireless Controller"), "xbox");
   assert.deepEqual(sticks({ mapping: "standard", axes: [0, 0, 0, 0] }, []), [0, 1, 2, 3]); assert.deepEqual(sticks({ mapping: "", axes: [0, 0, -1, 0, 0, -1] }, [0, 0, -1, 0, 0, -1]), [0, 1, 3, 4], "triggers rest at one end");
 for (const n of Object.values(BUTTONS)) assert.equal(n.length, 16);
-  for (const [set, but] of [[KEYS, ["menu"]], [PAD, ["up", "down", "left", "right"]]]) { const all = Object.values(set).flat(); assert.equal(new Set(all).size, all.length, "one job for each"); for (const a of ACTIONS) assert.ok(set[a]?.length || but.includes(a), a); }
+  for (const [set, but] of [[KEYS, ["menu"]], [PAD, ["up", "down", "left", "right", "full"]]]) { const all = Object.values(set).flat(); assert.equal(new Set(all).size, all.length, "one job for each"); for (const a of ACTIONS) assert.ok(set[a]?.length || but.includes(a), a); }
 });
 
 // A pretend device: the picture takes cost(scale, level) seconds, shown when the screen next comes round.
@@ -39,4 +40,13 @@ test("a weak device gets a plainer picture soon, and a strong one is left alone"
 });
 test("a device on the edge settles and does not flicker between two pictures", () => {
   const r = play((s, l) => 0.0075 * (l + 1) * 0.55 + 0.008 * s * s, { time: 600, uneven: 0.08 }); assert.ok(r.level >= 1 && r.drops.length <= 1); assert.ok(r.scales < 30, r.scales + " changes of sharpness in ten minutes");
+});
+
+test("F fills the screen, also for somebody who had changed a key before there was such a thing", () => {
+  assert.deepEqual(KEYS.full, ["KeyF"]); const old = { use: ["Mouse0", "KeyF"], hide: ["KeyX"] }, b = merge(old, KEYS);
+  assert.deepEqual([b.use, b.hide, b.full], [["Mouse0"], ["KeyX"], ["KeyF"]]);
+  const own = merge({ act: ["KeyF"] }, KEYS); assert.deepEqual([own.act, own.full], [["KeyF"], []], "their own choice stays theirs");
+});
+test("an old page can tell which game the newest page runs", () => {
+  assert.equal(scriptIn('<head><script type="module" crossorigin src="./assets/index-Ab1.js"></script></head>'), "./assets/index-Ab1.js"); assert.equal(scriptIn("<p>Not found</p>"), null);
 });

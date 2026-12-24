@@ -6,12 +6,14 @@
 // Positions go over the second, where a late one never holds up the next.
 //
 // The room's address does not mention the version. Somebody with an older page open finds the
-// room and is told to reload, where they used to be told that there was no such room.
+// room all the same, and whichever of the two pages is older then fetches the new one (fresh.js).
 import { Peer } from "peerjs";
 import { Room, RULES } from "../shared/room.js";
 import { VERSION } from "../shared/world.js";
 
 const EDITION = `${VERSION}.${RULES}`, PREFIX = "thistle-room-", ABC = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+// Is that edition later than this one?
+export const later = (e) => { const [a, b] = String(e).split(".").map(Number), [c, d] = EDITION.split(".").map(Number); return a > c || (a === c && b > d); };
 const newCode = (n = 5) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (v) => ABC[v % ABC.length]).join("");
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Timers in a background tab are slowed to one a second; a worker's are not.
@@ -51,8 +53,9 @@ export function solo(name, opts, on) {
 
 export function host(name, opts, on, tries = 0) {
   return new Promise((ok, no) => {
+    // A page that has just loaded itself again may find its own old name still taken for a moment
     const code = opts.code || newCode(), after = newCode(), peer = new Peer(PREFIX + code), links = new Map(), keys = new Map();
-    peer.once("error", (e) => (peer.destroy(), e.type === "unavailable-id" && !opts.code && tries < 3 ? host(name, opts, on, tries + 1).then(ok, no) : no(new Error(friendly(e)))));
+    peer.once("error", (e) => (peer.destroy(), e.type === "unavailable-id" && opts.again && tries < 15 ? wait(1500).then(() => host(name, opts, on, tries + 1)).then(ok, no) : e.type === "unavailable-id" && !opts.code && tries < 3 ? host(name, opts, on, tries + 1).then(ok, no) : no(new Error(friendly(e)))));
     peer.once("open", () => {
       peer.removeAllListeners("error");
       peer.on("error", () => {});
@@ -84,7 +87,7 @@ export function host(name, opts, on, tries = 0) {
           if (--budget < 0 || !m || typeof m !== "object") return;
           if (m.type === "hello" && !id) return void (c.send({ type: "hi", edition: EDITION }), clearInterval(refill), setTimeout(() => c.close(), 1500));
           if (m.type === "join" && !id) {
-            if (m.version !== EDITION) return c.send({ type: "stale", edition: EDITION });
+            if (m.version !== EDITION) { if (later(m.version)) on({ type: "outdated" }); return c.send({ type: "stale", edition: EDITION }); }
             const known = typeof m.key === "string" && [...keys].find(([, k]) => k === m.key)?.[0];
             if (known && room.players.has(known)) { id = known; const old = links.get(id); links.set(id, { main: c }); old?.main.close(); c.send({ type: "key", key: m.key }); return void room.back(id); }
             id = "p" + newCode(10); const key = newCode(20); links.set(id, { main: c });

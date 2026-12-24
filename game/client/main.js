@@ -27,11 +27,13 @@ import { Honey, pot } from "./honey.js";
 import { Lessons } from "./lessons.js";
 import * as net from "./net.js";
 import * as sound from "./sound.js";
+import { newer, renew, carried } from "./fresh.js";
 import { HATS, hat, has, stats, earn, wear, become } from "./looks.js";
 
 const $ = (id) => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), damp = (r, dt) => 1 - Math.exp(-r * dt), { hypot } = Math;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), el = (tag, more = {}, ...kids) => { const e = Object.assign(document.createElement(tag), more); e.append(...kids); return e; };
-const stage = new Stage($("c")), input = new Input($("c")), params = new URLSearchParams(location.search);
+const stage = new Stage($("c")), input = new Input($("c")), params = new URLSearchParams(location.search); let carry_ = carried();
+if (params.has("t")) { const q = new URLSearchParams(params); q.delete("t"); history.replaceState(null, "", location.pathname + (q.size ? `?${q}` : "")); }
 document.body.dataset.input = input.kind;
 const depths = new Depths(stage.scene), honey = new Honey(stage.scene), friends = new Friends(stage.scene), cloths = new Cloths(stage.scene, propObject), statues = new Statues(stage.scene, propObject), dreams = new Dreams(stage.scene); let helping = null, guideId = null, pulling = null, aim = null, rolling = null, pushed = null, rollT = 0;
 
@@ -276,7 +278,9 @@ function handle(m) {
   if (m.type === "door") return doorState(m.up);
   if (m.type === "link") return void (m.up ? toast("Back with the others", 2.5) : toast("The connection dropped. Finding the way back…", 30));
   if (m.type === "heir") { $("menu").hidden = $("loading").hidden = true; clear(); heir = m; return void toast(m.me ? "The host has left. You are the host now…" : `The host has left. ${m.name} is taking over…`, 30); }
-  if (m.type === "full" || m.type === "stale") return leave(m.type === "full" ? "That room already has eight players." : "You and the host have different versions of the game. Reload this page, and ask the host to reload theirs.");
+  if (m.type === "full") return leave("That room already has eight players.");
+  if (m.type === "stale") return void mismatch();
+  if (m.type === "outdated") return void outdated();
   if (m.type === "welcome") { if (heir) (toast(heir.me ? "You are the host now. Everybody keeps their place and points. The new room code is in the menu." : `${heir.name} is the host now. Everybody keeps their place and points.`, 7), (heir = null)); if (!m.back) spawnAt(facing(m.spawn)); reply = true; if (m.print && m.print !== (world.print ??= fingerprint(world))) toast("This browser grew the island a little differently from the host's. Try the same browser as your friend.", 9); }
   else if (m.type === "world") { remember(); spawnAt(facing(world.hearths[0].spots[(me()?.color || 0) % 8])); link?.send({ type: "ready" }); toast(`${world.mood.name} on ${world.seed}, ${world.land.lay.toLowerCase()}`, 4); }
   else if (m.type === "room") {
@@ -410,6 +414,40 @@ function no(k, text, at) { const q = (missed[k] ||= { n: 0, t: -9 }); if (now - 
 // "23 metres to your left"
 function whereIs(q) { const x = q.x - body.x, z = q.z - body.z, s = Math.sin(camYaw), c = Math.cos(camYaw), f = x * s + z * c, side = z * s - x * c, d = Math.round(hypot(x, z)), up = q.y - body.y; return `${d < 2 ? "right beside you" : `${d} metres ${Math.abs(f) > Math.abs(side) ? (f > 0 ? "ahead" : "behind you") : side > 0 ? "to your right" : "to your left"}`}${up > 3 ? ", higher up" : up < -3 ? ", lower down" : ""}`; }
 const closest = (list, far = 90) => { let best = far, it = null; for (const q of list) { const d = hypot(q.x - body.x, (q.y - body.y) * 1.5, q.z - body.z); if (d < best) (best = d), (it = q); } return it; };
+// ---- Two pages of different ages ---------------------------------------------------------------
+// As a guest: fetch the new page and come straight back to the door. If this one is the newest, the
+// host's page is the old one, and is fetching it now, so knock again a few times.
+let knocks = 0, knocking = 0, updating = false;
+async function mismatch() {
+  const code = link?.code || $("code").value; leave("Your two games are different versions. Getting the newest one…"); const mine = ++knocking, s = await newer(6000);
+  if (mine !== knocking) return; if (s && renew(s, { do: "join", code }, { room: code })) return;
+  if (knocks++ < 5) { $("error").textContent = "Your friend's game is an older version and is updating itself. Trying again in a moment…"; setTimeout(() => mine === knocking && !link && ($("code").value = code, enter("join", true)), 5000); }
+  else (knocks = 0), ($("error").textContent = "Your friend's game is still an older version. Ask them to close the page and open it again, then press Join.");
+}
+// As the host: at once if nobody else is here yet, and otherwise when the host says so.
+async function outdated() {
+  if (updating) return; updating = true; const s = await newer(6000); updating = false; if (!s || !link?.code) return;
+  if (people() < 2 && ["lobby", "results"].includes(room?.phase)) return void update(s);
+  if ($("outdated").hidden) hint("A friend with a newer version of the game wants to join. When this round is over, open the menu and choose Update the game."); $("outdated").hidden = false;
+}
+async function update(s) {
+  s ||= await newer(6000); if (!s || !link?.code) return void ($("outdated").hidden = true); const note = { do: "host", code: link.code, settings: room?.settings }, seed = world.seed; toast("Updating the game…", 20);
+  // Everybody goes together. Otherwise one of those left would take over as host, with the old version.
+  for (const p of link.room.humans()) if (p.id !== "host") link.room.send(p.id, { type: "stale" }); await new Promise((ok) => setTimeout(ok, 400)); link.close(); setTimeout(() => renew(s, note, { seed }) || leave("This page could not update itself. Close it and open it again."), 300);
+}
+$("update").onclick = () => update();
+// On the front page an old page simply makes way for the new one, before anybody has started anything.
+let looked = 0; async function freshen() { if (link || performance.now() - looked < 20000 && looked) return; looked = performance.now(); const s = await newer(); if (!s || link || $("host").disabled) return; const code = $("code").value.trim(); if ($("name").value.trim()) localStorage.rabbitName = $("name").value.trim(); renew(s, carry_, code ? { room: code } : {}); }
+for (const t of ["visibilitychange", "pageshow"]) (t === "pageshow" ? window : document).addEventListener(t, () => !document.hidden && freshen()); freshen();
+// ---- Full screen ----------------------------------------------------------------------------------
+const page_ = document.documentElement, filled = () => !!(document.fullscreenElement || document.webkitFullscreenElement); let fullAt = -9999;
+async function fullScreen() {
+  fullAt = performance.now();
+  try { if (filled()) return void (await (document.exitFullscreen || document.webkitExitFullscreen).call(document)); await (page_.requestFullscreen || page_.webkitRequestFullscreen).call(page_, { navigationUI: "hide" }); await navigator.keyboard?.lock?.(["Escape"]); } // so that Esc opens the menu and does not leave full screen
+  catch { hint("This browser would not go full screen."); }
+}
+for (const t of ["fullscreenchange", "webkitfullscreenchange"]) document.addEventListener(t, () => { fullAt = performance.now(); document.body.dataset.filled = filled() ? "yes" : "no"; $("full").textContent = filled() ? "Leave full screen" : "Full screen"; if (input.active && !menuOpen && !mapOpen && !document.pointerLockElement) input.lock(); });
+$("full").hidden = !(page_.requestFullscreen || page_.webkitRequestFullscreen); $("full").onclick = () => fullScreen(); input.onfull = fullScreen;
 // ---- Is the door open? Whether friends can find this room, tried the way a friend would.
 let checking = 0;
 function doorState(up) { if (!link?.code) return; if (!up) say_("Lost touch with the introduction service. Trying again…", "wait"); else if (checking) checkRoom(); }
@@ -420,7 +458,7 @@ async function checkRoom() {
   if (q.ok) say_(`Ready. A test visitor found this room and got in, in ${(q.ms / 1000).toFixed(1)} seconds.`, "good");
   else (say_(q.stage === "service" ? "This network cannot reach the introduction service, so friends cannot find you. Try another network or a phone hotspot." : q.stage === "room" ? "Friends cannot find this room yet. Trying again…" : "Friends can find this room, but this network blocks direct connections. Try another network or a phone hotspot.", "bad"), q.stage === "room" && (link.renew?.(), setTimeout(() => mine === checking && checkRoom(), 4000)));
 }
-function openMenu(to) { for (const t of ["game", "you", "lands"]) $("menu").querySelector(`[data-tab="${t}"]`).hidden = !link; $("quit").hidden = !link; $("unstick").hidden = !link; $("resume").textContent = link ? "Back to the game" : "Back"; if (!link) ($("where").textContent = "Thistle"), (to = ["how", "set"].includes(to) ? to : "how"); closeMap(); menuOpen = true; input.active = false; input.down.clear(); document.exitPointerLock?.(); $("menu").hidden = false; show(to || tab); }
+function openMenu(to) { for (const t of ["game", "you", "lands"]) $("menu").querySelector(`[data-tab="${t}"]`).hidden = !link; $("quit").hidden = !link; $("unstick").hidden = !link; $("resume").textContent = $("backtop").textContent = link ? "Back to the game" : "Back"; if (!link) ($("where").textContent = "Thistle"), (to = ["how", "set"].includes(to) ? to : "how"); closeMap(); menuOpen = true; input.active = false; input.down.clear(); document.exitPointerLock?.(); $("menu").hidden = false; show(to || tab); }
 function closeMenu() { menuOpen = false; input.catching = null; $("menu").hidden = true; input.active = !!link; if (link && !mapOpen) (input.lock(), $("c").focus({ preventScroll: true })); }
 function show(to) { tab = to; for (const b of $("menu").querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", b.dataset.tab === to); for (const s of $("menu").querySelectorAll("[data-page]")) s.hidden = s.dataset.page !== to; if (to === "how") drawControls(); refresh(); }
 $("menu").querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => show(b.dataset.tab)));
@@ -895,12 +933,15 @@ function stand() {
 $("name").value = localStorage.rabbitName || ""; $("code").value = (params.get("room") || "").toUpperCase();
 if ($("code").value) ($("join").className = "go"), ($("host").className = "");
 const today = () => `Day ${new Date().toISOString().slice(0, 10)}`;
-async function enter(kind) {
-  const name = $("name").value.trim() || "Wanderer", buttons = [...$("title").querySelectorAll("button")]; localStorage.rabbitName = $("name").value.trim();
+async function enter(kind, retry = false) {
+  if (!retry) knocks = 0; knocking++;
+  const back = carry_; carry_ = null; const name = $("name").value.trim() || "Wanderer", buttons = [...$("title").querySelectorAll("button")]; localStorage.rabbitName = $("name").value.trim();
   sound.wake(); input.lock(); $("error").textContent = kind === "host" || kind === "join" ? "Connecting…" : ""; buttons.forEach((b) => (b.disabled = true));
   try {
+    // Two people can only meet if both have the same version, so look before opening a door or knocking on one
+    if (kind === "host" || kind === "join") { const s = await newer(), code = $("code").value.trim(); if (s && renew(s, { do: kind, code: kind === "join" ? code : null }, kind === "join" ? { room: code } : { seed: world.seed })) return; }
     if (kind === "daily") await loadWorld(today()); if (kind === "learn") await loadWorld("Thistle");
-    const opts = { seed: world.seed, world, grow, look: stats().hat, kind: stats().kind, daily: kind === "daily", now: () => ({ seed: world.seed, world, at: { x: body.x, y: body.y, z: body.z, yaw: body.yaw } }) };
+    const opts = { seed: world.seed, world, grow, look: stats().hat, kind: stats().kind, daily: kind === "daily", ...(kind === "host" && back?.code && { code: back.code, again: true, before: back.settings ? { settings: back.settings, players: [] } : null }), now: () => ({ seed: world.seed, world, at: { x: body.x, y: body.y, z: body.z, yaw: body.yaw } }) };
     if (kind === "join") { const code = $("code").value.trim(); if (code.length !== 5) throw new Error("Room codes have five letters or numbers."); link = await net.join(code, name, opts, onMessage, () => leave("You lost the connection to the room. If your friends are still playing, join again with the code."), (t) => ($("error").textContent = t)); }
     else link = kind === "host" ? await net.host(name, opts, onMessage) : net.solo(name, opts, onMessage);
     $("title").hidden = true; $("play").hidden = false; $("error").textContent = ""; input.active = true; if (kind !== "join") remember(); refresh();
@@ -908,7 +949,7 @@ async function enter(kind) {
     if (kind === "host") (openMenu("game"), setTimeout(checkRoom, 500));
     else if (kind === "daily") link.send({ type: "start" });
     else if (kind === "learn") lessons = new Lessons({ body: () => body, world: () => world, tucked: () => tucked, room: () => room, look: () => camYaw, send: (m) => link.send(m), toast, say: (t) => input.say(t), chime: () => sound.play("charm"), hats: () => earned({ rounds: 1 }), done: () => { lessons = null; $("lesson").hidden = true; } });
-    else toast(kind === "join" ? "Explore while the host sets up" : `${world.mood.name} on ${world.seed}, ${world.land.lay.toLowerCase()}. Go anywhere. ${input.kind === "touch" ? "Start" : input.names.start} hides three critters to find, and the menu has more games${input.kind === "touch" ? ". Tap the small map to find it" : ""}.`, 6);
+    else toast(kind === "join" ? "Explore while the host sets up" : `${world.mood.name} on ${world.seed}, ${world.land.lay.toLowerCase()}. Go anywhere. ${input.kind === "touch" ? "Start" : input.names.start} hides three critters to find, and the menu has more games${input.kind === "touch" ? ". Tap Menu at the top to open it" : ""}.`, 6);
   } catch (e) { document.exitPointerLock?.(); $("error").textContent = e.message; }
   buttons.forEach((b) => (b.disabled = false));
 }
@@ -929,7 +970,7 @@ function clear() {
 for (const k of ["host", "solo", "learn", "daily"]) $(k).onclick = () => enter(k);
 $("title").querySelector("form").onsubmit = (e) => (e.preventDefault(), enter("join"));
 $("prev").onclick = () => pick(stats().kind - 1); $("next").onclick = () => pick(stats().kind + 1);
-$("resume").onclick = closeMenu; $("quit").onclick = () => leave(); $("unstick").onclick = () => {
+$("resume").onclick = $("backtop").onclick = closeMenu; $("menu").onclick = (e) => e.target === $("menu") && closeMenu(); $("quit").onclick = () => leave(); $("unstick").onclick = () => {
   closeMenu(); const again = now - freed < 60, at = !again && outside(world, { col, water: world.water, ropes: world.ropes, updrafts: world.updrafts, limit: world.limit, ring: room.phase === "tag" ? room.ring : null }, body, watch.trail);
   if (at) return setFree(at), void toast("You are on open ground close by. Still stuck? Press it again to go to a campfire.", 6);
   link.send({ type: "unstick" });
@@ -960,7 +1001,7 @@ input.onbutton = (i) => {
   if (i === 1 || i === 9) return closeMenu();
   if (i === 4 || i === 5) { const all = [...$("menu").querySelectorAll("[data-tab]")], k = all.findIndex((b) => b.dataset.tab === tab), b = all[(k + (i === 5 ? 1 : all.length - 1)) % all.length]; show(b.dataset.tab); b.focus(); }
 };
-for (const [id, k] of [["tjump", "jump"], ["tact", "act"], ["tuse", "use"], ["tslip", "slip"], ["tdrop", "drop"], ["thide", "hide"], ["tstart", "start"], ["mini", "map"], ["tmenu", "menu"], ["gact", "act"], ["ghide", "hide"], ["guse", "use"]]) input.button($(id), k);
+for (const [id, k] of [["tjump", "jump"], ["tact", "act"], ["tuse", "use"], ["tslip", "slip"], ["tdrop", "drop"], ["thide", "hide"], ["tstart", "start"], ["mini", "map"], ["tmenu", "menu"], ["topmenu", "menu"], ["gact", "act"], ["ghide", "hide"], ["guse", "use"]]) input.button($(id), k);
 for (const t of ["pointerdown", "keydown"]) addEventListener(t, () => sound.wake(), { passive: true });
 input.arrows($("pad")); const walking = () => { document.body.dataset.walk = input.pads ? "pads" : "stick"; for (const id of ["walk", "walk2"]) $(id).querySelector("select").value = input.pads ? "pads" : "stick"; hudKey = ""; }; walking();
 for (const id of ["walk", "walk2"]) $(id).querySelector("select").onchange = (e) => { input.pads = e.target.value === "pads"; localStorage["hs.pads"] = e.target.value; input.lift(); walking(); if (menuOpen && tab === "how") drawControls(); };
@@ -973,11 +1014,11 @@ $("rumble").checked = input.shake; $("rumble").onchange = () => { input.shake = 
 // Escape lets go of the mouse without telling the page, so a mouse let go of while the page is in
 // front means Escape. If the page is not in front, or the browser took the mouse back by itself just
 // after giving it, that is no reason to stop the game: a click takes hold again.
-let heldAt = 0; document.addEventListener("pointerlockchange", () => { if (document.pointerLockElement) return void (heldAt = performance.now()); if (!input.active || menuOpen || mapOpen || input.kind !== "keys") return; const had = performance.now() - heldAt; setTimeout(() => { if (!input.active || menuOpen || mapOpen || document.pointerLockElement) return; if (document.hasFocus() && !document.hidden && had > 400) openMenu(); else hint("Click to look around with the mouse again."); }, 120); });
+let heldAt = 0; document.addEventListener("pointerlockchange", () => { if (document.pointerLockElement) return void (heldAt = performance.now()); if (!input.active || menuOpen || mapOpen || input.kind !== "keys" || performance.now() - fullAt < 900) return; const had = performance.now() - heldAt; setTimeout(() => { if (!input.active || menuOpen || mapOpen || document.pointerLockElement) return; if (document.hasFocus() && !document.hidden && had > 400) openMenu(); else hint("Click to look around with the mouse again."); }, 120); });
 addEventListener("keydown", (e) => { if (e.code !== "Escape") return; if (!link) return void (menuOpen && closeMenu()); mapOpen ? closeMap() : menuOpen ? closeMenu() : openMenu(); });
 if (params.has("daily")) ($("daily").className = "go"), ($("host").className = "");
 wardrobe();
 // A link can name an island, but only for the first visit: refresh, and a new one grows
-loadWorld(params.has("daily") ? today() : params.get("seed")?.slice(0, 24) || newSeed(Math.random, !visited().length || aged(navigator.userAgent) ? "isle" : undefined)).then(() => { $("title").hidden = false; if (params.has("seed")) $("title").querySelector(".sub").textContent = params.has("v") && +params.get("v") !== VERSION ? "This link is from an older version of the game, so the island has changed since." : `Somebody wants to show you ${world.seed}. Go and get lost in it.`; if (params.has("seed") || params.has("daily")) history.replaceState(null, "", location.pathname + (params.has("room") ? `?room=${params.get("room")}` : "")); }).catch((e) => { sorry("The world would not grow", "Something went wrong while making it. Load the page again for another one."); throw e; });
+loadWorld(params.has("daily") ? today() : params.get("seed")?.slice(0, 24) || newSeed(Math.random, !visited().length || aged(navigator.userAgent) ? "isle" : undefined)).then(() => { $("title").hidden = false; if (params.has("seed")) $("title").querySelector(".sub").textContent = params.has("v") && +params.get("v") !== VERSION ? "This link is from an older version of the game, so the island has changed since." : `Somebody wants to show you ${world.seed}. Go and get lost in it.`; if (params.has("seed") || params.has("daily")) history.replaceState(null, "", location.pathname + (params.has("room") ? `?room=${params.get("room")}` : "")); if (carry_?.do === "join" && carry_.code) ($("code").value = carry_.code), enter("join"); else if (carry_?.do === "host") enter("host"); }).catch((e) => { sorry("The world would not grow", "Something went wrong while making it. Load the page again for another one."); throw e; });
 requestAnimationFrame(frame);
 window.game = { get mine() { return mine; }, get honey() { return honey; }, get body() { return body; }, get world() { return world; }, get room() { return room; }, get link() { return link; }, get others() { return others; }, get snaps() { return snaps; }, get now() { return mineNow; }, get tucked() { return tucked; }, get carry() { return carry; }, get items() { return items; }, get friends() { return friends; }, get helping() { return helping; }, get col() { return col; }, get lessons() { return lessons; }, get rumours() { return rumours; }, get wisp() { return wisp; }, get busy() { return busy; }, get sky() { return sky; }, get fires() { return fires; }, get low() { return low; }, get area() { return near_; }, get emote() { return emote; }, get home() { return home; }, input, stage, look: (y, p) => ((camYaw = y), (camPitch = p), (lastLook = now)), warp: (s) => spawnAt(s), get cam() { return { camYaw, camDist, camPitch, blocked }; } };

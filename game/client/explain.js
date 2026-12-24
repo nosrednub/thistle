@@ -44,8 +44,8 @@ const CHARM = {
 };
 // Said once each, on this device, the first time they matter. s is what is on screen now.
 const FIRST = [
-  ["glass", (s) => s.touch === "pads", "Drag anywhere away from the arrows to look. Tap the small map to open it. The menu is there too."],
-  ["glass", (s) => s.touch === "stick", "Touch the left side anywhere to walk, and drag the right side to look. Tap the small map to open it. The menu is there too."],
+  ["glass", (s) => s.touch === "pads", "Drag anywhere away from the arrows to look. Tap the small map to open it, and Menu beside it for the menu."],
+  ["glass", (s) => s.touch === "stick", "Touch the left side anywhere to walk, and drag the right side to look. Tap the small map to open it, and Menu beside it for the menu."],
   ["sky", (s) => s.sky, "These islands float. Cross by rope, stepping stones, rising wind or your leaf. If you fall, the wind over the clouds carries you back up."],
   ["deep", (s) => s.deep, "You are inside a mountain. The pale paths on your map join its halls, and the dark arches lead outside."],
   ["area", (s) => s.seeking && s.area, "The orange circles on your map are search areas. Somebody is hiding inside each one, and they shrink as time passes. The arrow leads to the nearest."],
