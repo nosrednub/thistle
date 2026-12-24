@@ -79,6 +79,7 @@ const kit = {
   grind: (d) => (hush(d, 260 + Math.random() * 60, 0.05, 0.4, 0.8, "lowpass"), hush(d, 780, 0.012, 0.3, 1.2, "bandpass", 0.05)),
   rattle: (d) => [0, 0.09, 0.17, 0.29].forEach((t) => (hush(d, 900 + Math.random() * 300, 0.09, 0.035, 1.4, "bandpass", t), tone(d, 150, 110, 0.05, 0.04, "triangle", t))), oar: (d, k = 1) => (hush(d, 620, 0.1 + 0.1 * k, 0.34, 0.5), hush(d, 1500, 0.05, 0.2, 0.7, "bandpass", 0.12)),
   bubbles: (d) => [0, 0.13, 0.22, 0.4].forEach((t, i) => tone(d, 420 + i * 90, 900 + i * 120, 0.1, 0.07, "sine", t)), star: (d) => [784, 1175, 1568].forEach((f, i) => tone(d, f, f, 0.13, 0.4, "sine", i * 0.06)),
+  twinkle: (d, k) => [1319, 1760].forEach((f, i) => tone(d, f, f * 1.01, 0.06 * k, 0.45, "sine", i * 0.07)),
   rustle: (d) => hush(d, 3200 + Math.random() * 1400, 0.09, 0.16, 0.5),
   snore: (d) => { for (let i = 0; i < 9; i++) hush(d, 150 + i * 9, 0.05 + 0.012 * i, 0.09, 1.6, "bandpass", i * 0.085); hush(d, 420, 0.05, 1, 0.5, "bandpass", 1.35); }, grunt: (d) => (tone(d, 120, 74, 0.2, 0.3, "sawtooth"), hush(d, 260, 0.16, 0.3, 0.8, "bandpass", 0.05)), yawn: (d) => (tone(d, 120, 190, 0.09, 0.5, "triangle"), tone(d, 190, 95, 0.1, 0.8, "triangle", 0.45), hush(d, 500, 0.06, 1.1, 0.6)),
   tick: (d) => tone(d, 880, 880, 0.07, 0.06), sense: (d) => tone(d, 220, 440, 0.14, 0.5),

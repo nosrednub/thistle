@@ -44,6 +44,8 @@ const light = (list) => list.map((g, i) => (i < 2 ? { ...g, lift: 0.05 } : g));
 // Down low, whoever you are: one limb at a time, belly near the floor. move.js sets the height from the roof.
 const LOW = { fall: [0, 0.5, 0.25, 0.75], stride: 0.78, hold: 0.42, holdF: 0.34, lift: 0.055, liftF: 0.05, hy: 0.24, hz: -0.13, pitch: 1.05, sway: 0.02, bob: 0.004 };
 export const CREEP = gait(LOW);
+// Creeping past somebody who is asleep: right up on the toes, knees high, each foot set down as if the floor were hot.
+export const SNEAK = gait({ at: 1.6, stride: 0.94, hold: 0.33, lift: 0.17, hy: 0.5, hz: -0.03, pitch: 0, bob: 0.022, sway: 0.026 });
 
 // In poses F is both feet and H both hands, mirrored: Fx Fy Fz Fr, Hx Hy Hz Hr Hf. Use f0x and so on for one side only.
 const both = (o) => { const p = {}; for (const [k, v] of Object.entries(o)) { const m = /^([FH])([xyzrf])$/.exec(k); if (m) { const l = m[1].toLowerCase(); p[l + 0 + m[2]] = v; p[l + 1 + m[2]] = m[2] === "x" ? -v : v; } else p[k] = v; } return p; };

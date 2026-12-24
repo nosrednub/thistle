@@ -25,6 +25,7 @@ The game notices whether you are using a keyboard, a gamepad or a touch screen, 
 | Jump, and again in the air to open the leaf. Hold while hidden to peek | Space | A | Jump, Leaf |
 | Close the leaf, let go of a rope or wall. Run at once on the ground | Shift | LT, RB or left stick press | Let go |
 | Crouch and hide. Walk to crawl | C | B | Hide |
+| Dive from the surface. Hold to swim down, and hold jump to swim up. Look down or up and swim to go that way | C, Space | B, A | Dive, Swim down, Swim up |
 | Pick up, take the oars, sit by a fire, shut a door | E | X | Tap the thing, or the label over it |
 | Hide under what you carry | C or E | B or X | Tap the label |
 | Set it down, throw, ask the wisp, lunge, wave | Click or F | RT or Y | Tap the label or button |
@@ -73,6 +74,8 @@ Things to use: doors that shut behind you, block the view and creak; ladders to 
 
 Giant nests, hollow pumpkins, washing lines, leaf heaps and lily pads to duck under are added last, in `shared/extras.js`, from random numbers of their own. Adding more there leaves everything else on every island where it was.
 
+Lakes and the sea can be dived in. A breath lasts about half a minute, and when it runs out you float up unharmed; the frog needs none. Up to five caves lie on the beds, with a mouth under water, a pool inside, a dry ledge and air to breathe. Bubbles rise above them. They are placed by `shared/drowned.js`, and `client/depths.js` draws the weed, the fish and the bubbles.
+
 The Worlds tab keeps the last 24 islands and every one you give a heart, and shares any of them as a link. Raising `VERSION` in `shared/world.js` changes what every name means, so shared links stop matching. A change to the rules only needs `RULES` in `shared/room.js`.
 
 ## Rounds
@@ -101,7 +104,7 @@ In leaves or long grass a curled-up hider is all but invisible until somebody ne
 
 ## Star Hunt
 
-Twelve stars come down around the campfire: on rooftops, along ropes, in rising air and in hiding places. Alone it is a race against your best time at that fire. Together, the most stars wins.
+Twelve stars fall from the sky around the campfire while the round begins. They come to rest under water, on rooftops, along ropes, in rising air and in hiding places. Alone it is a race against your best time at that fire. Together, the most stars wins.
 
 ## Honey Hush
 
@@ -109,11 +112,15 @@ An old bear snores beside its honey, somewhere near the campfire. Creep into the
 
 ## Sardines
 
-One player hides and everyone else looks. Whoever finds them hides there too, until one is left looking. Needs three players.
+One player hides and everyone else looks. Whoever finds them hides there too, until one is left looking. With fewer than three people, computer players make up the numbers.
 
 ## Tag
 
-A ring around the campfire, everybody in plain sight. Whoever is "it" reaches out towards anyone near and tags on contact, or lunges. The least time spent being it wins. Needs two players.
+A ring around the campfire. Whoever is "it" runs a little faster, and an arrow and the wisp lead them to the nearest runner until they are within twelve metres; then they have to look, because runners may hide. Get close and the arm reaches out by itself, and touching tags. Whoever is tagged is stone for fifteen seconds while the others get away, and then gives chase. The least time spent being it wins, and time as stone does not count.
+
+## Computer players
+
+In Tag and Sardines the menu has a number of computer players and a difficulty: easy, normal or tricky. Alone, the game brings enough of them by itself. Difficulty changes how fast they are, how early they notice you, how often they hide and lunge, and how long they take to find you. They live in `shared/bots.js`, walk with the same rules as everybody else, and run in the host's browser.
 
 ## How it fits together
 

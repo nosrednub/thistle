@@ -8,11 +8,13 @@ import { SLAT, ROUND, THICK, rolled } from "./things.js";
 import { frame as frameOf } from "./cast.js";
 import { buried } from "./free.js";
 import { open as clearing, cell } from "./extras.js";
+import { mound, drown } from "./drowned.js";
 // Rounded, because browsers differ in the last digit and everybody has to grow the same world
 const { PI, abs, min, fround } = Math, [sin, cos, atan2, hypot] = ["sin", "cos", "atan2", "hypot"].map((k) => (...a) => fround(Math[k](...a))), flat = (a, b) => hypot(a.x - b.x, a.z - b.z), IN = 128; // IN: indoors, so nothing goes mossy
 export const PLINTH = 0.5, POSES = 5;
 const joined = (j, extra = {}) => ({ mesh: merge(j), far: null, spots: [], lights: [], ...extra });
 const MAKERS = {
+  mound,
   // The box of a wardrobe, open at the front. A slatted door hangs on it.
   cupboard(r) {
     const j = new Joiner(), w = MAT.wood + IN, c = tint(C.dark, 1.25);
@@ -181,4 +183,6 @@ export function furnish(w, seed, keep = []) {
     const u = q.k.stone, at = (x) => { const p = local(q, { x, y: u.y, z: u.z }); return [p.x, p.y, p.z]; };
     spot(local(q, { x: u.shut, y: u.y + 0.03, z: u.z - 2.3 }), "stone room", q.yaw); roller([at(u.open), at(u.shut)], q.yaw, u.shut > u.open ? 1 : -1, 3.6 * q.s, q.s, w.spots.at(-1));
   }
+  // Caves under water, with air in them
+  drown(w, seed, (...a) => { const q = thing(...a), c = cos(q.yaw), s = sin(q.yaw); for (const l of q.k.lights) w.lights.push({ x: q.x + l.x * c + l.z * s, y: q.y + l.y, z: q.z + l.z * c - l.x * s, c: l.c, r: l.r }); return q; }, keep);
 }

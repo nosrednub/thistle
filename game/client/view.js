@@ -342,6 +342,11 @@ function waters(w) {
         #endif
         bool out1 = abs(wp.x) > ${HALF - 3}. || abs(wp.z) > ${HALF - 3}.; float bed = out1 ? -15. : ground(wp.xz), d = wp.y - bed; if (d < -.3) discard;
         vec3 v = cameraPosition - wp; float far = length(v); v /= far; float calm = 1. / (1. + far * .012), e = .2, a = hh(wp.xz); vec3 fall = normalize(cross(dFdx(wp), dFdy(wp))); float steep = smoothstep(.985, .86, abs(fall.y));
+        if (cameraPosition.y < wp.y - .02 && abs(fall.y) > .8) {
+          // From below: the whole sky squeezed into a bright circle overhead, and the deep mirrored around it
+          float up = -v.y + (a - .85) * .16, win = smoothstep(.56, .74, up); vec3 c = mix(mix(deep, pale, .35 + .3 * a) * (.3 + .5 * sunC.g), mix(low, high, .35) * 1.15, win); c += sunC * (pow(max(dot(-v, sunDir), 0.), 40.) * 1.6 + smoothstep(1.15, 1.6, a) * .25 * win);
+          gl_FragColor = vec4(c, .97); return;
+        }
         vec3 n = normalize(vec3((a - hh(wp.xz + vec2(e, 0.))) * calm, .62, (a - hh(wp.xz + vec2(0., e))) * calm)); float f = .03 + .97 * pow(1. - max(dot(n, v), 0.), 5.); vec3 r = reflect(-v, n); r.y = abs(r.y);
         vec3 col = mix(pale, deep, smoothstep(.2, 6., d)) * (.35 + .65 * sunC.g); vec3 sky = mix(low, high, pow(r.y, .55)); float cl = n2(r.xz / (r.y + .25) * 1.5 + wind * .006); sky = mix(sky, vec3(1.) * low.g, smoothstep(.5, .9, cl) * .35); col = mix(col, sky, f * .85);
         col += sunC * (pow(max(dot(r, sunDir), 0.), 260.) * 7. + pow(max(dot(r, sunDir), 0.), 24.) * .12);
@@ -350,7 +355,10 @@ function waters(w) {
         gl_FragColor = vec4(col, mix(clamp(.35 + d * .42 + f * .4 + foam, 0., .97), 1., k));
       }` });
   const inland = new THREE.Mesh(g, mat), sea = new THREE.Mesh(new THREE.PlaneGeometry(5200, 5200).rotateX(-Math.PI / 2), mat); sea.position.y = -0.02; inland.frustumCulled = sea.frustumCulled = false; sea.renderOrder = 1; inland.renderOrder = 2;
-  const o = new THREE.Group(); o.add(sea, inland); sea.visible = !w.sky; o.mat = mat; return o;
+  const o = new THREE.Group(); o.add(sea, inland); sea.visible = !w.sky; o.mat = mat;
+  // The pools inside caves under water
+  for (const q of w.pockets || []) { const m = new THREE.Mesh(new THREE.PlaneGeometry(5, 5, 6, 6).rotateX(-Math.PI / 2), mat); m.position.set(q.x - Math.sin(q.yaw) * 0.75, q.y + 2, q.z - Math.cos(q.yaw) * 0.75); m.rotation.y = q.yaw; m.renderOrder = 2; o.add(m); }
+  return o;
 }
 const SOFT = "varying vec4 c; void main() { float d = length(gl_PointCoord - .5) * 2.; float a = max(0., 1. - d); gl_FragColor = vec4(c.rgb, c.a * (a * a * .6 + pow(a, 8.))); }";
 function points(n, fill, vertex, uniforms = {}) { const g = new THREE.BufferGeometry(), p = new Float32Array(n * 3), k = new Float32Array(n * 4); for (let i = 0; i < n; i++) fill(i, (x, y, z) => p.set([x, y, z], i * 3), (...v) => k.set(v, i * 4)); g.setAttribute("position", new THREE.BufferAttribute(p, 3)); g.setAttribute("k", new THREE.BufferAttribute(k, 4)); const m = new THREE.Points(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { ...shared, ...uniforms }, vertexShader: `attribute vec4 k; varying vec4 c; uniform float wind, px; uniform vec3 eye;${vertex}`, fragmentShader: SOFT })); m.frustumCulled = false; m.renderOrder = 5; return m; }
@@ -508,8 +516,9 @@ export class Stage {
       }`);
     this.grade = pass({
       frame: { value: null }, veil: { value: this.haze.texture }, size: { value: new THREE.Vector2() }, glow: { value: this.blur[1].texture }, depth: { value: null }, inv: { value: this.cam.projectionMatrixInverse }, world: { value: this.cam.matrixWorld },
-      ...airU, sunC, sunDir, fogC: { value: new THREE.Color() }, blueC: { value: new THREE.Color() }, haze: { value: 0.001 }, gain: { value: 1 }, texel: { value: new THREE.Vector2() }, night: { value: 0 }, wind,
-    }, `varying vec2 v; uniform sampler2D frame, glow, depth, veil; uniform mat4 inv, world; uniform float night, wind, haze, gain; uniform vec2 texel, size; uniform vec3 sunC, sunDir, fogC, blueC;${AIR}
+      ...airU, sunC, sunDir, fogC: { value: new THREE.Color() }, blueC: { value: new THREE.Color() }, haze: { value: 0.001 }, gain: { value: 1 }, top: { value: 0 }, soak: { value: 0 }, seaC: { value: new THREE.Color() }, texel: { value: new THREE.Vector2() }, night: { value: 0 }, wind,
+    }, `varying vec2 v; uniform sampler2D frame, glow, depth, veil; uniform mat4 inv, world; uniform float night, wind, haze, gain, top, soak; uniform vec2 texel, size; uniform vec3 sunC, sunDir, fogC, blueC, seaC;${AIR}
+      float ripple(vec2 p) { for (int i = 0; i < 3; i++) p += vec2(sin(p.y * 1.7 + wind * 1.1), cos(p.x * 1.6 - wind * .9)) * .55; return pow(1. - abs(sin(p.x + p.y)), 5.); }
       vec3 at(vec2 c) { vec4 p = inv * vec4(c * 2. - 1., texture2D(depth, c).r * 2. - 1., 1.); return p.xyz / p.w; }
       // Film response: keeps bright colours from turning neon
       vec3 film(vec3 c) {
@@ -528,7 +537,12 @@ export class Stage {
         col *= veiled.r; col += sunC * veiled.g * min(dist, 30.) * .0011 * (.25 + 1.8 * pow(toward, 3.));
         #endif
         // Air: distance turns blue away from the sun and gold towards it, thickest low down
-        if (!sky) { float h0 = max(o.y, 0.), dh = ray.y * dist, thick = haze * exp(-h0 * .008) * (abs(dh) < .5 ? 1. : (1. - exp(-dh * .008)) / (dh * .008)); float k = 1. - exp(-pow(dist * thick, 1.35)); 
+        if (soak > 0.) {
+          // Under water: red goes first, the far side of everything is blue-green, and light plays over the bed
+          float len = ray.y > .001 ? min(dist, (top - o.y) / ray.y) : min(dist, 400.); vec3 p = o + ray * dist; float down = top - p.y;
+          if (!sky && down > .1) col *= 1. + ripple(p.xz * .8) * 1.5 * exp(-down * .1) * (.3 + .7 * sunC.g);
+          vec3 sea = seaC * (.45 + .75 * smoothstep(-.7, .9, ray.y)) * exp(-(top - o.y) * .055); col = mix(sea, col * exp(-len * vec3(.075, .018, .022)), exp(-len * .052));
+        } else if (!sky) { float h0 = max(o.y, 0.), dh = ray.y * dist, thick = haze * exp(-h0 * .008) * (abs(dh) < .5 ? 1. : (1. - exp(-dh * .008)) / (dh * .008)); float k = 1. - exp(-pow(dist * thick, 1.35)); 
         #ifdef DEEP
         k *= 1. - roofed(o + ray * dist);
         #endif
@@ -589,7 +603,7 @@ export class Stage {
     if (this.world) (this.scene.remove(this.world), this.world.userData.dispose());
     this.world = buildWorld(w); this.w = w; this.lamps.forEach((l) => ((l.lamp = null), (l.intensity = 0))); this.clouds = []; this.wipe(); this.scene.add(this.world); this.lawns();
     const t = w.mood, night = t.night ? 1 : 0, u = this.sky.material.uniforms; low.value.set(t.sky[1]); high.value.set(t.sky[0]); u.haze.value.set(t.fog); u.night.value = this.grade.u.night.value = night;
-    const g = this.grade.u; g.fogC.value.set(t.fog); g.blueC.value.set(t.far); g.haze.value = night ? 0.0021 : 0.0017; g.gain.value = t.gain; u.soil.value.set(t.ground).multiplyScalar(w.sky ? 1.1 : 0.5); if (w.sky) w.sky.fog(t); const dome0 = this.sky.material; if (!!dome0.defines.SKY !== !!w.sky) (w.sky ? (dome0.defines.SKY = 1) : delete dome0.defines.SKY), (dome0.needsUpdate = true); this.world.userData.water.mat.uniforms.haze.value = 0.0016;
+    const g = this.grade.u; g.fogC.value.set(t.fog); g.blueC.value.set(t.far); g.haze.value = night ? 0.0021 : 0.0017; g.seaC.value.set(night ? 0x0c3444 : 0x2a7f86); g.gain.value = t.gain; u.soil.value.set(t.ground).multiplyScalar(w.sky ? 1.1 : 0.5); if (w.sky) w.sky.fog(t); const dome0 = this.sky.material; if (!!dome0.defines.SKY !== !!w.sky) (w.sky ? (dome0.defines.SKY = 1) : delete dome0.defines.SKY), (dome0.needsUpdate = true); this.world.userData.water.mat.uniforms.haze.value = 0.0016;
     this.sun.color.set(t.light); this.sun.intensity = t.power; sunC.value.set(t.light).multiplyScalar(t.power / 4); this.near.color.set(night ? 0xffd9a0 : 0xffe8c4); sunDir.value.set(...t.sun).normalize(); this.fresh = true;
     { const d = this.grade.mat.defines; if (!!d.DEEP !== !!w.deep) { w.deep ? (d.DEEP = 1) : delete d.DEEP; this.grade.mat.needsUpdate = true; } }
     // The sky itself lights the shade
@@ -603,12 +617,12 @@ export class Stage {
   fly(dt) { const o = (this.o ||= new THREE.Object3D()); this.flocks = this.flocks.filter((f) => { f.t += dt; f.b.forEach((b, i) => { const a = b.a + f.t * (0.9 + b.s * 0.4), r = b.r + f.t * 1.9; o.position.set(b.x + Math.cos(a) * r, b.y + b.up * f.t * (1 - f.t * 0.028), b.z + Math.sin(a) * r); o.rotation.set(0, -a, Math.sin(f.t * 17 + i) * 0.15); o.scale.set(1, 1, 1).multiplyScalar(1.5 * b.s); o.scale.x *= 0.45 + 0.55 * Math.abs(Math.cos(f.t * 11 + i)); o.updateMatrix(); f.m.setMatrixAt(i, o.matrix); }); f.m.instanceMatrix.needsUpdate = true; if (f.t < 13) return true; this.scene.remove(f.m); f.m.geometry.dispose(); f.m.dispose(); return false; }); }
   // Could somebody standing here be in the picture, or throw a shadow into it?
   sees(p) { const c = this.cam, b = (this.eyeBox ||= new THREE.Frustum()), m = (this.eyeMat ||= new THREE.Matrix4()); if (hypot(p.x - c.position.x, p.y - c.position.y, p.z - c.position.z) < 24) return true; b.setFromProjectionMatrix(m.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse)); const s = (this.eyeBall ||= new THREE.Sphere(new THREE.Vector3(), 4)); s.center.set(p.x, p.y + 1, p.z); return b.intersectsSphere(s); }
-  draw(focus, t, dt, { blocked = false, bodies = [] } = {}) {
+  draw(focus, t, dt, { blocked = false, bodies = [], top = null } = {}) {
     const { gl, cam } = this, step = min(dt, 0.1), W = this.world?.userData; this.drew = !!W && !this.lost && this.steady(dt); if (!this.drew) return;
     W.tick(t, focus); W.cave?.air(this, focus); this.fly(step); this.open += ((blocked ? 1 : 0) - this.open) * (1 - Math.exp(-(blocked ? 16 : 7) * step));
     cutAt.value.set(focus.x, focus.y + (focus.h < 1 ? 0.4 : 0.75), focus.z, this.open < 0.02 ? 0 : this.open); cutFeet.value = focus.y; eye.value.copy(cam.position);
     touch.value.forEach((v, i) => (bodies[i] ? v.set(bodies[i].x, bodies[i].y, bodies[i].z, min(1.6, hypot(bodies[i].vx || 0, bodies[i].vz || 0) * 0.25)) : v.set(0, -99, 0, 0)));
-    this.near.position.set(focus.x, focus.y + 1.5, focus.z).lerp(cam.position, 0.25); this.near.intensity = 0.25 + this.open * 1.5;
+    this.near.position.set(focus.x, focus.y + 1.5, focus.z).lerp(cam.position, 0.25); this.near.intensity = 0.25 + this.open * 1.5 + (top != null ? 0.7 : 0); this.grade.u.soak.value = top != null ? 1 : 0; this.grade.u.top.value = top ?? 0;
     const want = this.w.lights.map((l) => [hypot(l.x - focus.x, l.y - focus.y - 1, l.z - focus.z), l]).filter((q) => q[0] < 26).sort((a, b) => a[0] - b[0]).slice(0, 4).map((q) => q[1]);
     for (const l of this.lamps) { const keep = want.includes(l.lamp), goal = keep ? (this.w.mood.night ? 11 : 8) * (l.lamp.r / 8) : 0; l.intensity += (goal - l.intensity) * (1 - Math.exp(-6 * step)); if (!keep && l.intensity < 0.05) { l.lamp = want.find((q) => !this.lamps.some((o) => o.lamp === q)) || null; if (l.lamp) (l.position.set(l.lamp.x, l.lamp.y, l.lamp.z), l.color.set(l.lamp.c), (l.distance = l.lamp.r * 1.8)); } }
     this.age(step);

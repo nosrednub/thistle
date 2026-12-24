@@ -3,8 +3,10 @@
 import { TAG } from "./collide.js";
 
 export const DT = 1 / 60;
+// Come down harder than this while going forwards and you tumble through it, without losing a step.
+export const ROLL = { fall: 13, pace: 2.8, time: 0.62 };
 export const TUNE = {
-  run: 5.6, sprint: 9, crouch: 2.6, swim: 4.2,
+  run: 5.6, sprint: 9, crouch: 2.6, swim: 4.2, breath: 30,
   accel: 42, brake: 48, turnBrake: 74, airAccel: 17,
   jump: 8.6, gravityUp: 22, gravityDown: 31, gravityCut: 58,
   coyote: 0.11, buffer: 0.14,
@@ -21,9 +23,9 @@ const REACH = 2.05; // highest ledge the paws can catch, from the feet
 export function createBody(spawn) {
   return {
     x: spawn.x, y: spawn.y, z: spawn.z, vx: 0, vy: 0, vz: 0, yaw: spawn.yaw || 0,
-    mode: "air", h: STAND, frame: MID, stamina: 1, tired: false, coyote: 0, buffer: 0, release: 0,
+    mode: "air", h: STAND, frame: MID, stamina: 1, air: 1, dive: false, wet: 0, under: 0, gasp: false, tired: false, coyote: 0, buffer: 0, release: 0,
     nx: 0, ny: 0, nz: 1, gx: 0, gy: 1, gz: 0, leap: 0, lx: 0, ly: 0, lz: 0, stun: 0, shut: 0, sticky: false,
-    travel: 0, leaf: true, runT: 0, push: 0, airT: 0, ropeWait: 0, loose: 0, duck: false, rope: null, w: null, lost: 0, mantle: null, cut: false, events: [],
+    travel: 0, leaf: true, runT: 0, push: 0, airT: 0, roll: 0, ropeWait: 0, loose: 0, duck: false, rope: null, w: null, lost: 0, mantle: null, cut: false, events: [],
   };
 }
 
@@ -61,9 +63,9 @@ function resolve(s, col) {
       s.x += b.nx * b.depth;
       s.z += b.nz * b.depth;
       // A grounded body never gets shoved upward by a steep face.
-      if (b.ny < 0 || s.mode === "air") s.y += b.ny * b.depth;
+      if (b.ny < 0 || s.mode === "air" || s.dive) s.y += b.ny * b.depth;
       const l = Math.hypot(b.nx, b.nz);
-      if (l > 0.2 && s.mode !== "air") clip(s, b.nx / l, 0, b.nz / l);
+      if (l > 0.2 && s.mode !== "air" && !s.dive) clip(s, b.nx / l, 0, b.nz / l);
       else clip(s, b.nx, b.ny, b.nz);
     }
   }
@@ -421,15 +423,22 @@ export function step(s, u, dt, env, T = TUNE) {
   if (GUIDED.has(mode) || GUIDED.has(s.mode)) return;
   // Nobody passes through a surface from its outside. Coming out of one is always allowed.
   const e = chest(s), dx = s.x - x, dy = e - c, dz = s.z - z, l = Math.hypot(dx, dy, dz); if (l < 1e-5) return;
+  // A climber squeezed between a wall and the land beneath it is pushed out by both at once, and used to be
+  // pressed down through the land. There is nothing below that, so let go of the wall and stand on it.
+  if (s.mode === "climb" && e < env.col.height(s.x, s.z) + 0.2) {
+    s.x = x; s.z = z; s.y = Math.max(y, env.col.height(x, z)); s.vx = s.vy = s.vz = 0; s.w = null; drop(s, 0.4);
+    return;
+  }
   const hit = env.col.ray(x, c, z, dx / l, dy / l, dz / l, l, false);
   if (!hit || hit.back) return;
   s.x = x; s.z = z; s.y = c - (chest(s) - s.y); s.vx = s.vy = s.vz = 0; if (s.w) s.w = [0, 0, 0]; s.leap = 0;
 }
+const rolls = (s, falling, u, T) => falling < -ROLL.fall && !u.crouch && !T.laden && Math.hypot(s.vx, s.vz) > ROLL.pace && u.x * s.vx + u.z * s.vz > 0;
 function move(s, u, dt, env, T) {
   const { col } = env;
   s.events.length = 0;
   s.release -= dt;
-  s.stun -= dt; s.shut -= dt;
+  s.stun -= dt; s.shut -= dt; s.roll -= dt;
   s.buffer = u.jumpPressed ? T.buffer : s.buffer - dt;
   if (s.mode === "row") return row(s, u, dt, env, T);
   if (s.mode === "mantle") return mantle(s, dt, col);
@@ -452,6 +461,14 @@ function move(s, u, dt, env, T) {
     s.mode = "swim";
     s.events.push("splash");
   } else if (s.mode === "swim" && depth < 0.7) s.mode = "air";
+  // Under water. Going down is a choice, and so is coming up, unless the breath runs out: then you
+  // float up by yourself, none the worse. Swimming out of a cave's air puts you straight under.
+  if (s.mode !== "swim") s.dive = false;
+  else if (!s.dive && (u.divePressed || depth - s.wet > 1.2 && s.wet > 0.4)) { s.dive = true; s.under = 0; s.plunge = !!u.divePressed; if (s.plunge) s.vy = Math.min(s.vy, -2.4); s.events.push("dive"); }
+  if (s.dive && (s.under += dt) > 0.5 && depth < 1.1 && (s.gasp || !(u.rise < 0))) { s.dive = false; s.events.push("surface"); }
+  s.wet = Math.max(0, depth);
+  if (s.dive && depth > 1.2 && !T.gills) s.air = Math.max(0, s.air - dt / T.breath); else s.air = Math.min(1, s.air + dt / 2.5);
+  if (s.air <= 0 && !s.gasp) (s.gasp = true), s.events.push("gasp"); if (s.air > 0.3) s.gasp = false;
 
   const grounded = s.mode === "ground" || s.mode === "slide";
   s.coyote = grounded || s.mode === "swim" ? T.coyote : s.coyote - dt;
@@ -494,12 +511,12 @@ function move(s, u, dt, env, T) {
     if (s.push > 0.14 && s.release <= 0 && (tryMantle(s, col, wx, wz) || attach(s, col, wx, wz))) return void (s.push = 0);
   } else if (s.mode !== "swim") s.push = 0;
   // Out of the water: haul up over an edge, or start up whatever stands in the way.
-  if (s.mode === "swim" && wish) {
+  if (s.mode === "swim" && wish && (!s.dive || (depth < 1.7 && !(u.rise < 0)))) {
     const face = [0.35, 0.72].map((up) => col.ray(s.x, s.y + up, s.z, wx, 0, wz, R + 0.3)).find((h) => h && h.ny < 0.68);
     s.push = face ? s.push + dt : 0;
     if ((s.buffer > 0 || s.push > 0.12) && (tryMantle(s, col, wx, wz) || (face && attach(s, col, wx, wz)))) return void (s.push = 0);
   }
-  if (s.buffer > 0 && s.coyote > 0 && s.stun <= 0) {
+  if (s.buffer > 0 && s.coyote > 0 && s.stun <= 0 && !s.dive) {
     if (s.h === STAND || s.mode === "slide" || headroom(col, s.x, s.y, s.z, s.frame)) {
       s.vy = s.mode === "swim" ? T.jump * 0.8 : T.jump;
       s.mode = "air";
@@ -517,9 +534,9 @@ function move(s, u, dt, env, T) {
 
   // Horizontal velocity: quick to start, quicker to stop, commitment in the air
   const sprinting = (u.sprint || s.runT > 0.8) && wish > 0.5 && !s.tired && !low;
-  let top = s.mode === "swim" ? T.swim * (u.sprint ? 1.4 : 1) : s.mode === "glide" ? T.glideSpeed
+  let top = s.mode === "swim" ? T.swim * (u.sprint ? 1.4 : 1) * (s.dive ? Math.sqrt(1 - 0.75 * Math.min(1, (u.rise || 0) ** 2)) : 1) : s.mode === "glide" ? T.glideSpeed
     : s.h < 1 ? T.crouch : sprinting ? T.sprint : T.run;
-  if (s.stun > 0) top *= 0.45;
+  if (s.stun > 0) top *= 0.45; else if (s.roll > 0) top = Math.max(top, T.run * 1.1);
   if (s.mode === "slide") {
     const l = Math.max(0.01, speed), next = Math.max(0, speed - T.slideFriction * dt);
     s.vx = (s.vx / l) * next + s.gx * 19 * dt + wx * 7 * dt;
@@ -542,8 +559,9 @@ function move(s, u, dt, env, T) {
 
   // Vertical velocity: hold for height, tap for a hop, fall with weight
   if (s.mode === "swim") {
-    const target = u.crouch ? -2.2 : (depth - 0.86) * 5;
-    s.vy += (target - s.vy) * (1 - Math.exp(-7 * dt));
+    // Swimming down or up takes from swimming along. Near the top it slows, so that nobody shoots out. One press takes you well under. Close to the top you drift up.
+    const up = s.gasp ? 1 : u.rise ? Math.max(-1, Math.min(1, u.rise)) : s.under < 0.6 && s.plunge ? -0.85 : depth < 1.9 && s.under > 0.6 ? 0.2 : 0, target = s.dive ? Math.min(up * T.swim * (s.gasp ? 1 : 0.85) * (u.sprint ? 1.4 : 1), Math.max(0.6, (depth - 0.8) * 5)) : (depth - 0.86) * 5;
+    s.vy += (target - s.vy) * (1 - Math.exp(-(s.dive ? 5 : 7) * dt));
   } else if (s.mode === "glide") {
     const up = lift ? T.updraft * Math.min(1, (lift.h - s.y) / 6 + 0.15) : -T.glideFall;
     s.vy += (up - s.vy) * (1 - Math.exp(-(lift ? 2.4 : 3.4) * dt));
@@ -588,7 +606,7 @@ function move(s, u, dt, env, T) {
     clip(s, nx, 0, nz);
   }
   if (env.ring) { const x = s.x - env.ring.x, z = s.z - env.ring.z, d = Math.hypot(x, z); if (d > env.ring.r) { s.x = env.ring.x + (x / d) * env.ring.r; s.z = env.ring.z + (z / d) * env.ring.r; clip(s, -x / d, 0, -z / d); } }
-  if (s.mode === "swim") { if (floor && env.water(s.x, s.z) - s.y < 0.92 && wish) (s.mode = "ground"), (s.vy = 0), (s.gx = floor.nx), (s.gy = floor.ny), (s.gz = floor.nz); return; }
+  if (s.mode === "swim") { if (floor && env.water(s.x, s.z, s.y) - s.y < 0.92 && wish) (s.mode = "ground"), (s.vy = 0), (s.gx = floor.nx), (s.gy = floor.ny), (s.gz = floor.nz); return; }
   // Hold on to the ground over small dips
   if (grounded && s.mode !== "air" && !floor) {
     const g = col.ray(s.x, s.y + 0.4, s.z, 0, -1, 0, 0.72);
@@ -607,8 +625,9 @@ function move(s, u, dt, env, T) {
       s.impact = -falling;
       if (falling < -19) {
         if (u.crouch && speed > 4) (s.mode = "slide"), s.events.push("slide");
-        else if (!T.soft) s.stun = 0.32;
+        else if (!T.soft && !rolls(s, falling, u, T)) s.stun = 0.32;
       }
+      if (s.mode !== "slide" && rolls(s, falling, u, T)) (s.roll = ROLL.time), s.events.push("roll");
     }
     if (s.mode !== "slide") s.mode = "ground";
     s.gx = floor.nx; s.gy = floor.ny; s.gz = floor.nz;

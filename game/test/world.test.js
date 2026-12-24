@@ -27,7 +27,7 @@ for (const seed of seeds) {
   });
   test(`${seed}: a curled-up body fits every hiding place, and none is under water`, () => {
     const w = world(seed);
-    for (const s of w.spots) { assert.ok(fitsLow(w.col, s.x, s.y + 0.01, s.z), `${s.owner} ${s.id}`); assert.ok(w.water(s.x, s.z) - s.y < 0.3); }
+    for (const s of w.spots) { assert.ok(fitsLow(w.col, s.x, s.y + 0.01, s.z), `${s.owner} ${s.id}`); assert.ok(w.water(s.x, s.z, s.y) - s.y < 0.3); }
   });
   test(`${seed}: hiding places are spread over the whole island`, () => {
     const w = world(seed), cells = new Set(w.spots.map((s) => `${Math.floor(s.x / 128)},${Math.floor(s.z / 128)}`));

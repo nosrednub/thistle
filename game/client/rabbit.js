@@ -187,6 +187,17 @@ const RIM = "totalEmissiveRadiance += diffuseColor.rgb * (.02 + .3 * pow(1. - ma
 const softly = (m) => { m.onBeforeCompile = (s) => (s.fragmentShader = s.fragmentShader.replace("#include <emissivemap_fragment>", RIM)); return m; };
 const uniforms = { skinA: paints.A, skinB: paints.B }, DOWN = "varying mat3 toView; varying vec3 rest, restN, vFlow, vFlowN; attribute vec3 flow, flowN;\n", BEND = "#include <defaultnormal_vertex>\n toView = normalMatrix * mat3(skinMatrix); rest = position; restN = normal; vFlow = flow; vFlowN = flowN;";
 // Weave, hide and hair, sewn details drawn at full sharpness from the resting pose
+// What the tagged turn into: grey stone with darker flecks, and a little moss where it faces up
+let stone_; function rocky() {
+  if (stone_) return stone_; const m = (stone_ = new THREE.MeshStandardMaterial({ color: "#8f8b7e", roughness: 0.96 }));
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vRest;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvRest = position;");
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>
+      varying vec3 vRest; float h3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+      float n3(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(mix(h3(i), h3(i + vec3(1, 0, 0)), f.x), mix(h3(i + vec3(0, 1, 0)), h3(i + vec3(1, 1, 0)), f.x), f.y), mix(mix(h3(i + vec3(0, 0, 1)), h3(i + vec3(1, 0, 1)), f.x), mix(h3(i + vec3(0, 1, 1)), h3(i + vec3(1)), f.x), f.y), f.z); }`)
+      .replace("#include <color_fragment>", "#include <color_fragment>\nfloat big = n3(vRest * 7.), fine = n3(vRest * 46.); diffuseColor.rgb *= .62 + .5 * big + .3 * (fine - .5); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.2, .23, .1), smoothstep(.62, .8, n3(vRest * 5. + 9.)) * .6);");
+  }; return m;
+}
 function worn(bald) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
   m.onBeforeCompile = (s) => {
@@ -325,9 +336,12 @@ export class Rabbit {
   set nap(on) { this.move.nap = on; } // false: never dozes off, however long it stands
   // s: the body or a network copy of it. col: world collider. watch: yaw the head should favour.
   update(s, dt, col, watch = null) {
-    const m = this.move, q = m.shift, p = m.p; m.update(s, dt, col, watch); dt = Math.min(dt, 0.05);
+    if (!!s.stone !== !!this.stoned) this.petrify(!!s.stone);
+    if (s.stone && this.posed) return void this.root.position.set(s.x, s.y, s.z); // caught just as they were
+    this.posed = true; const m = this.move, q = m.shift, p = m.p; m.update(s, dt, col, watch); dt = Math.min(dt, 0.05);
     this.root.position.set(s.x, m.y, s.z); this.root.rotation.y = s.yaw;
-    this.frame.position.set(q.x * m.cos - q.z * m.sin, q.y + m.lie.y * m.size, q.x * m.sin + q.z * m.cos); this.frame.rotation.set(m.lie.x, 0, m.lie.z);
+    this.frame.position.set(q.x * m.cos - q.z * m.sin, q.y + m.lie.y * m.size, q.x * m.sin + q.z * m.cos); this.frame.rotation.set(m.lie.x + m.turn, 0, m.lie.z);
+    if (m.turn) { const c = 0.3 * m.size; this.frame.position.y += c - c * Math.cos(m.turn); this.frame.position.z -= c * Math.sin(m.turn); } // head over heels, about the middle
     this.scarf(dt, m.rig.neck, m.rig.qc);
     const open = (1 - p.lid) * (m.t % 3.7 < 0.11 ? 0.15 : 1);
     for (const e of this.eyes) e.scale.y = Math.max(0.1, open) * e.scale.x;
@@ -358,6 +372,11 @@ export class Rabbit {
       g.needsUpdate = true;
       t.mesh.geometry.computeVertexNormals();
     }
+  }
+  // To stone, and back again
+  petrify(on) {
+    this.stoned = on; for (const m of [this.fur, this.hairs, this.leaf, ...this.tails.map((t) => t.mesh)]) if (m) m.visible = !on;
+    this.root.traverse((m) => { if (!m.isMesh || m === this.fur || m === this.hairs || (this.leaf === m || this.leaf.children?.includes(m))) return; if (on) (m.userData.was = m.material), (m.material = rocky()); else if (m.userData.was) (m.material = m.userData.was), delete m.userData.was; });
   }
   wear(i, make) {
     if (this.hatIs === i) return;

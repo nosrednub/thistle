@@ -23,11 +23,12 @@ export const height = (kind, h) => frame(kind)[h < 1 ? "low" : "tall"];
 export const STATS = ["Speed", "Climbing", "Jumping", "Swimming", "Stamina"];
 // How this one moves right now. even: the host asked for no differences.
 export function tune(kind, { even = false, carry = false, under = false, it = false, rested = false } = {}) {
-  const c = even ? {} : who(kind), T = { ...TUNE, rope: c.rope || 1, soft: !!c.soft, frame: even ? EVEN : FRAMES[kind] || EVEN };
+  const c = even ? {} : who(kind), T = { ...TUNE, rope: c.rope || 1, soft: !!c.soft, gills: !even && !!c.gills, frame: even ? EVEN : FRAMES[kind] || EVEN };
   for (const [k, v] of Object.entries(c.tune || {})) T[k] *= v;
   if (rested) (T.climbDrain *= 0.5), (T.glideDrain *= 0.5), (T.leapCost *= 0.5);
   if (under) T.crouch = Math.max(1.9, T.crouch * 0.73);
   else if (carry && !c.strong) (T.run *= 0.84), (T.sprint *= 0.735), (T.jump *= 0.91);
-  if (it) (T.run *= 1.05), (T.sprint *= 1.06);
+  if (carry) T.laden = true; // nobody rolls with a pot over their head
+  if (it) (T.run *= 1.08), (T.sprint *= 1.1);
   return T;
 }

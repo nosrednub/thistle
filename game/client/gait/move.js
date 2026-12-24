@@ -4,7 +4,8 @@
 // has only a place, a facing, a mode and a normal. What differs between characters is in table.js.
 import { who, frame } from "../../shared/cast.js";
 import { INDEX, Rig, POSE, KEYS, clamp, mix, ease, sat, FOOT, SOLE, PALM, SLIP, ARM, FORE, THIGH, SHIN } from "./rig.js";
-import { MOVES, CREEP, BLEARY, FIELDS, pick } from "./table.js";
+import { ROLL } from "../../shared/controller.js";
+import { MOVES, CREEP, SNEAK, BLEARY, FIELDS, pick } from "./table.js";
 
 const TAU = Math.PI * 2, wave = (x) => Math.sin(x * TAU), damp = (rate, dt) => 1 - Math.exp(-rate * dt), wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const MODES = new Set(["ground", "air", "climb", "mantle", "slide", "zip", "glide", "row", "swim"]);
@@ -25,7 +26,7 @@ export class Mover {
     this.top = 1.2 * this.size; this.asleep = false; this.L = [0, 0, 0]; this.lie = { x: 0, y: 0, z: 0, fx: 0, fy: 0, fz: 0, in: 0 }; this.mode = "";
     this.reset();
   }
-  reset() { Object.assign(this, { four: 0, want4: 0, low: 0, lowV: 0, still: 0, puffed: 0, aloft: 0, squash: 0, squashV: 0, lean: 0, leanV: 0, tilt: 0, tiltV: 0, brace: 0, thud: 0, swing: 0, swingV: 0, side: 0, sideV: 0, kick: 0, kickV: 0, yawRate: 0, look: 0, fade: 0, since: 0, grasp: 0, fun: 0, wake: 0, roofY: 9, slope: 0, breath: 0, clock: 0, stir: 0, stirred: 0, weary: 0, flat: 0, dip: 0 }); this.v.x = this.v.y = this.v.z = this.a.x = this.a.y = this.a.z = 0; for (const k in this.rest) this.rest[k] = 0; }
+  reset() { Object.assign(this, { four: 0, want4: 0, low: 0, lowV: 0, still: 0, puffed: 0, aloft: 0, squash: 0, squashV: 0, lean: 0, leanV: 0, tilt: 0, tiltV: 0, brace: 0, thud: 0, swing: 0, swingV: 0, side: 0, sideV: 0, kick: 0, kickV: 0, yawRate: 0, look: 0, fade: 0, since: 0, grasp: 0, fun: 0, wake: 0, roofY: 9, slope: 0, breath: 0, clock: 0, stir: 0, stirred: 0, weary: 0, flat: 0, dip: 0, roll: 0, turn: 0, sneak: 0, teeter: 0, rim: 0, edged: 0, ex: 0, ez: 0 }); this.v.x = this.v.y = this.v.z = this.a.x = this.a.y = this.a.z = 0; for (const k in this.rest) this.rest[k] = 0; }
   // Into the body's own frame, and out again. Everything here is in body units.
   local(x, y, z) { const o = this.O, L = this.L, dx = x - o.x, dz = z - o.z; L[0] = dx * this.cos - dz * this.sin; L[1] = y - o.y; L[2] = dx * this.sin + dz * this.cos; return L; }
   // What is there? The world is asked in metres and answers in body units.
@@ -61,7 +62,9 @@ export class Mover {
     this.push = clamp(a.x * sin + a.z * cos, -60, 60); this.pull = clamp(a.x * cos - a.z * sin, -60, 60);
     if (mode !== this.mode) {
       const wasAir = this.mode === "air" || this.mode === "glide";
-      if (wasAir && grounded) { const hard = -vy0; this.squashV -= clamp(hard * 0.24, 0.6, 3.6); if (hard > 11) this.thud = sat((hard - 9) / 12) * (who(this.kind).soft ? 0.7 : 1); }
+      // The controller keeps a roll's speed up for as long as it lasts. A copy from the network is judged by the same rule.
+      const rolls = mode === "ground" && !s.carry && s.h > 1 && (s.roll === undefined ? -vy0 > ROLL.fall * 0.92 && Math.hypot(v.x, v.z) > ROLL.pace : s.roll > 0);
+      if (wasAir && rolls) (this.roll = ROLL.time), (this.thud = 0); else if (wasAir && grounded) { const hard = -vy0; this.squashV -= clamp(hard * 0.24, 0.6, 3.6); if (hard > 11) this.thud = sat((hard - 9) / 12) * (who(this.kind).soft ? 0.7 : 1); }
       if (mode === "air" && v.y > 2) this.squashV += 1.6;
       if (mode === "zip") (this.swingV = clamp(this.fwd * 0.5, -3.4, 3.4)), (this.swing = 0);
     }
@@ -81,6 +84,7 @@ export class Mover {
     this[mode](s, dt, low, watch);
     this.entered = false;
     this.upper(s, mode, dt, watch);
+    this.tumble(mode, dt);
     p.hy += this.squash; if (mode === "ground" && this.squash < -0.005) { const lo = Math.min(p.hy - this.squash, this.rest.sleep > 0.1 ? 0.08 : 0.21); if (p.hy < lo) p.hy = lo; }
 
     // Changing mode never snaps: carry over the difference, and how fast it was going, and let both settle without a kick.
@@ -92,6 +96,16 @@ export class Mover {
     const head = this.rig.head.y + (this.name === "Rabbit" ? 0.44 - 0.3 * sat(this.ears[0]) : this.name === "Frog" ? 0.18 : 0.24);
     this.top = head * z + this.shift.y;
     const hands = this.rig.bones; this.palm = (Math.min(hands[INDEX.handL].position.y, hands[INDEX.handR].position.y) + 0.08) * z + this.y + this.shift.y - s.y; // where something held overhead rests, metres above s.y
+  }
+  // Head over heels: the pose is a ball, and rabbit.js turns the whole of it about its middle by this.turn.
+  tumble(mode, dt) {
+    if (mode !== "ground") this.roll = 0; this.turn = 0; if (this.roll <= 0) return;
+    this.roll = Math.max(0, this.roll - dt); const p = this.p, t = 1 - this.roll / ROLL.time, w = ease(sat(t / 0.2)) * ease(sat((1 - t) / 0.24)), r = sat((t - 0.05) / 0.83), to = (k, v) => (p[k] = mix(p[k], v, w));
+    this.turn = TAU * mix(r, ease(r), 0.45); if (r >= 1) this.turn = 0;
+    // Hands go down first, then the chin is in, the back is round and the knees are up
+    const dive = 1 - ease(sat(t / 0.34));
+    to("hx", 0); to("hy", 0.25); to("hz", -0.09); to("pitch", 0.62); to("tip", -0.42); to("bend", 0.62); to("nod", 0.62); to("look", 0); to("roll", 0); to("twist", 0); to("ear", 1.4); to("tail", -0.5); to("kx", 0.35); to("ko", 0.5); to("ex", 0.9); to("ey", -0.1); to("ea", 0); to("lid", 0.6);
+    for (let i = 0; i < 2; i++) { const sg = i ? -1 : 1, [X, Y, Z, R] = LEG[i], [A, B, C, D, F] = HAND[i]; to(X, sg * 0.075); to(Y, 0.13); to(Z, 0.13); to(R, 0.5); to(A, sg * mix(0.12, 0.13, dive)); to(B, mix(0.2, 0.3, dive)); to(C, mix(0.24, 0.42, dive)); to(D, 0.6); to(F, 0.4 * dive); }
   }
   // The controller holds every climber, hanger and swimmer at the same height, whatever their size. Move the model so its own middle, hands or chin are there.
   anchor(s, mode, dt) {
@@ -147,16 +161,19 @@ export class Mover {
 
   // ---- On the ground, on two legs, on four, or on the belly -------------------------------------------------
   ground(s, dt, low, watch) {
+    // On tiptoe instead of on the belly, wherever there is room to stand
+    const hush = s.sneak && s.h < 1 && this.pace < 3.6 && !s.locked && this.roofY > 1.3 && !(s.e > 3); this.sneak += ((hush ? 1 : 0) - this.sneak) * damp(9, dt); if (this.sneak < 0.004) this.sneak = 0;
+    if (hush) { this.spring("low", 0, 440, 42, dt); this.low = Math.max(0, this.low); low = 0; }
     const { p, m, limbs, g, g2, g4 } = this, v = this.pace, still = v < 0.3, units = v / this.size;
     if (this.entered) this.release();
     const creep = m.creep || CREEP;
     // Down onto the hands at speed, and up again well below it, so that nobody dithers between the two.
     const tight = this.roofY < 1.12 && this.roofY > this.floor * 0.9 && v > 0.8;
-    if (s.carry || s.e || s.reach) this.want4 = 0; else if (v > m.from || tight) this.want4 = 1; else if (v < m.from * 0.72 || (v < 1 && !tight)) this.want4 = 0;
+    if (s.carry || s.e || s.reach || hush) this.want4 = 0; else if (v > m.from || tight) this.want4 = 1; else if (v < m.from * 0.72 || (v < 1 && !tight)) this.want4 = 0;
     this.four = this.want4 ? Math.min(1, this.four + dt * 4.6) : Math.max(0, this.four - dt * 4.2);
     const f = ease(this.four), lw = this.low, down = Math.max(f, lw), run = sat((v - 1.5) / 4), fast = sat((v - 5.6) / 2.6), move = sat(v / 0.8), up = 1 - down;
     pick(m.two, v, g2); if (f > 0) pick(m.four, v, g4);
-    for (const q of FIELDS) { let n = f > 0 ? mix(g2[q], g4[q], f) : g2[q]; g[q] = lw > 0 ? mix(n, creep[q], lw) : n; }
+    for (const q of FIELDS) { let n = f > 0 ? mix(g2[q], g4[q], f) : g2[q]; if (this.sneak && q[0] !== "f") n = mix(n, SNEAK[q], this.sneak); g[q] = lw > 0 ? mix(n, creep[q], lw) : n; }
     g.stride *= 1 + 0.5 * lw * sat((units - 2) / 3); const rate = units / g.stride, go = !still; this.phase = (this.phase + rate * dt) % 1; const ph = this.phase;
     // How low the roof makes us go. 1.2 is upright and 0.45 is flat on the floor.
     const C = Math.min(this.floor, Math.max(0.44, this.roofY - 0.03)), squeeze = sat((0.74 - C) / 0.26), belly = lw * squeeze;
@@ -168,6 +185,9 @@ export class Mover {
     p.hy = 0.47 + this.breath * 0.004 - 0.012 * move - 0.025 * run; p.pitch = 0.03 + clamp(v * 0.02, 0, 0.2) + this.lean; p.bend = 0.03 + run * 0.08; p.ear = 0.05 + run * 0.35 + fast * 0.35; p.nod = -p.pitch * 0.75;
     p.twist = Math.sin((ph - g.hold / g.stride / 2) * TAU) * mix(0.1, 0.2, run) * move * up;
     if (m.hop && f < 1) p.hy -= 0.04;
+    if (this.sneak) { // shoulders round, chin out, a look to each side, and a small wobble while it keeps still
+      const w = this.sneak * up, t = this.t; p.hy = mix(p.hy, 0.505 + this.breath * 0.003, w); p.hz = mix(p.hz, -0.06, w); p.pitch = mix(p.pitch, 0.26 + this.lean * 0.4, w); p.bend = mix(p.bend, 0.24, w); p.nod = mix(p.nod, -0.46, w); p.ear = mix(p.ear, 0.95, w); p.look += w * 0.32 * wave(t * 0.36) * (0.4 + 0.6 * move); p.kx = mix(p.kx, 0.2, w); if (still) p.roll += w * 0.02 * wave(t * 0.9);
+    }
     // On all fours the back lies level, folds as the hind feet come through and opens as they push
     if (f > 0) {
       const arch = g.arch + g.flex * fold * move;
@@ -192,7 +212,7 @@ export class Mover {
       const l = limbs[i], sg = i ? -1 : 1, duty = clamp(hold / g.stride, 0.08, 0.72), u = (ph - (i ? g.f1 : g.f0) + 2) % 1, wide = mix(mix(0.082, 0.056, run), mix(0.088, mix(0.13, 0.2, squeeze), lw), down) * (still ? mix(1, m.wide, 0.4) : m.wide);
       const air = this.stride(l, u, duty, go, rate, sg * wide, tz + g.ahead * f + brace + (still ? sg * -0.022 * up : 0), (dx * hold) / 2, (dz * hold) / 2, g.lift, dt, limbs[1 - i], g.trail, lift * 0.75);
       // The heel comes up as the foot falls behind, which is also what lets the leg reach
-      const back = p.hz + 0.07 - l.lz, fold = down ? sat((p.hy - 0.08) / 0.27) : 1, base = 0.62 * down * fold; p.kl = Math.max(p.kl, lw, (1 - fold) * down * 1.6 > 1 ? 1 : (1 - fold) * down * 1.6); const  r = air ? mix(l.r0 || 0, base * 0.6 - 0.12 * run * up, ease(l.k)) + Math.sin(l.k * Math.PI) * mix(0.35, 0.65 * fold, down) : base + clamp((back + p.hy - 0.47 + 0.05) * 3.2, -0.12 * run, 1.05);
+      const back = p.hz + 0.07 - l.lz, fold = down ? sat((p.hy - 0.08) / 0.27) : 1, base = 0.62 * down * fold + 0.85 * this.sneak * up; p.kl = Math.max(p.kl, lw, (1 - fold) * down * 1.6 > 1 ? 1 : (1 - fold) * down * 1.6); const  r = air ? mix(l.r0 || 0, base * 0.6 - 0.12 * run * up, ease(l.k)) + Math.sin(l.k * Math.PI) * mix(0.35, 0.65 * fold, down) : base + clamp((back + p.hy - 0.47 + 0.05) * 3.2, -0.12 * run, 1.05);
       l.r = air ? r : mix(l.r, r, damp(24, dt)); const roll = l.r + l.sl * (air ? 0.4 : 1), t = roll + SOLE, len = FOOT * Math.sqrt(1 - p.toe * p.toe), [X, Y, Z, R] = LEG[i];
       p[X] = l.lx + sg * ((air ? Math.sin(l.k * Math.PI) * 0.07 * p.kl : 0) - p.toe * FOOT); p[Y] = l.ly + 0.03 + Math.sin(t) * len; p[Z] = l.lz - Math.cos(t) * len; p[R] = roll;
       const y = this.below(l, tz); yb += y / 2; nb = Math.min(nb, l.down ? l.gy - this.O.y : l.gr);
@@ -203,6 +223,9 @@ export class Mover {
       const o = Math.sin((ph + i * 0.5 + 0.5 - g.hold / g.stride / 2 + 0.25) * TAU);
       p[X] = mix(p[X], sg * mix(0.17, 0.14, run), move); p[Y] = mix(p[Y], mix(0.58, 0.68 + o * 0.1, run), move); p[Z] = mix(p[Z], 0.04 + o * mix(0.1, 0.23, run), move) + this.brace * 0.12;
       if (this.brace > 0.02) (p[X] += sg * this.brace * 0.1), (p[Y] += this.brace * 0.1);
+      if (this.sneak && up > 0.1 && !s.carry) { // paws up in front of the chest, dangling, and out to the side as the weight goes over
+        const w = this.sneak * up, near = Math.sin((ph + i * 0.5) * TAU) * move; p[X] = mix(p[X], sg * (0.15 + 0.05 * near), w); p[Y] = mix(p[Y], 0.74 + 0.04 * near, w); p[Z] = mix(p[Z], 0.2 - 0.03 * near, w); p[R] = mix(p[R], 1.25, w); p[F] = mix(p[F], 0.7, w); p.ex = mix(p.ex, 1, w); p.ey = mix(p.ey, -0.35, w);
+      }
       if (down > 0.35) {
         const duty = clamp(holdF / g.stride, 0.08, 0.72), u = (ph - (i ? g.f3 : g.f2) + 2) % 1, wide = mix(0.075, mix(0.1, 0.19, squeeze), lw) * m.wide, home = hz + brace * 0.7;
         const air = this.stride(l, u, duty, go, rate, sg * wide, home, (dx * holdF) / 2, (dz * holdF) / 2, g.liftF, dt, limbs[3 - i], 0, lift * 0.8), w = ease(sat((down - 0.35) / 0.5));
@@ -219,7 +242,8 @@ export class Mover {
     if (this.col && down < 0.1 && !s.carry && !this.asleep) this.feel(s, dt); else for (const q of this.palms) q.w = 0;
     if (lw > 0) p.ko = Math.max(p.ko, 0.8 * lw);
     this.under(low);
-    this.leisure(s, dt, low, v);
+    this.leisure(s, dt, low || hush, v);
+    this.balance(s, dt, low, v);
     if (this.thud > 0.03) { // A hard landing goes right down onto the hands
       const w = ease(sat(this.thud * 1.3)) * up; p.hy = mix(p.hy, 0.27, w); p.hz -= 0.08 * w; p.pitch = mix(p.pitch, 0.86, w); p.nod -= 0.5 * w; for (let i = 0; i < 2; i++) { const [X, Y, Z, R, F] = HAND[i]; p[X] = mix(p[X], (i ? -1 : 1) * 0.15, w); p[Y] = mix(p[Y], i ? 0.05 : 0.28, w); p[Z] = mix(p[Z], 0.24, w); p[F] = mix(p[F], i ? 1 : 0, w); }
     }
@@ -282,6 +306,23 @@ export class Mover {
       if (this.way === 2) { to("h1x", -0.3 + Math.sin(t * 9) * 0.1); to("h1y", 1.12); to("h1z", 0.1); to("roll", 0.06); to("ear", -0.1); }
       else { const b = Math.sin(t * 7.5), c = Math.abs(Math.cos(t * 7.5)); to("hy", 0.43 + c * 0.045); to("hx", b * 0.06); to("twist", b * 0.35); to("roll", b * 0.1); to("h0x", 0.24); to("h1x", -0.24); to("h0y", 0.86 + b * 0.2); to("h1y", 0.86 - b * 0.2); to("h0z", 0.14); to("h1z", 0.14); to("f0y", 0.075 + Math.max(0, b) * 0.09); to("f1y", 0.075 + Math.max(0, -b) * 0.09); }
     }
+  }
+
+  // Toes over a drop: the arms go round, the body tips out and back, a foot comes up, and then it has its balance again.
+  // Which way the drop lies is felt for with a few rays, now and then, and only by somebody who is standing still.
+  balance(s, dt, low, v) {
+    const { p, rest } = this, may = !low && !this.sneak && v < 0.5 && this.four < 0.1 && !s.carry && !s.e && !s.locked && !s.reach && rest.sit < 0.1 && rest.sleep < 0.1 && this.col;
+    if (!may) this.edged = 0; else if ((this.edged -= dt) <= 0) {
+      this.edged = 0.22; const { O, sin, cos } = this, far = 0.4 / this.size; let x = 0, z = 0, n = 0;
+      for (let i = 0; i < 8; i++) { const a = i * 0.7854, dx = Math.sin(a), dz = Math.cos(a), wx = dx * cos + dz * sin, wz = dz * cos - dx * sin; if (this.ray(O.x + wx * far, O.y + 0.5, O.z + wz * far, 0, -1, 0, 0.5 + 1.7 / this.size) || this.ray(O.x, O.y + 0.5, O.z, wx, 0, wz, far)) continue; x += dx; z += dz; n++; }
+      const l = Math.hypot(x, z); this.near = n > 1; if (n > 1) { if (l > 0.6) (this.ex = x / l), (this.ez = z / l); else (this.ex = 1), (this.ez = 0); } // a branch drops away on both sides: sway across it
+    }
+    const on = may && this.near; this.rim = on ? this.rim + dt : 0; const n = this.rim % 7.5, want = on && this.rim > 0.12 && n < 2.5 ? (this.rim < 7.5 ? 1 : 0.7) : 0;
+    this.teeter += (want - this.teeter) * damp(want ? 9 : 3.2, dt); if (this.teeter < 0.01) return void (this.teeter = 0);
+    const w = this.teeter, t = this.t, out = 0.16 + 0.2 * wave(t * 0.95), { ex, ez } = this;
+    p.pitch += ez * out * w; p.nod -= ez * out * 0.7 * w; p.roll -= ex * out * w; p.hx += ex * out * 0.1 * w; p.hz += ez * out * 0.1 * w - ez * 0.05 * w; p.hy -= 0.03 * w; p.ear = mix(p.ear, -0.2, w); p.tail += 0.8 * w; p.wag += 0.7 * wave(t * 1.9) * w; p.ex = mix(p.ex, 0.6, w); p.ey = mix(p.ey, -0.6, w);
+    for (let i = 0; i < 2; i++) { const sg = i ? -1 : 1, [X, Y, Z, , F] = HAND[i], a = t * 13 + (i ? 1.1 : 0), k = ease(sat(w)); p[X] = mix(p[X], sg * (0.33 + 0.05 * Math.cos(a)), k); p[Y] = mix(p[Y], 0.94 + 0.2 * Math.sin(a), k); p[Z] = mix(p[Z], 0.19 * Math.cos(a), k); p[F] *= 1 - k; }
+    const f = ex > 0.2 ? 1 : 0, [X, Y, Z, R] = LEG[f], up = sat(Math.sin(t * 5.9)) * w; p[X] += (f ? -1 : 1) * 0.09 * up; p[Y] += 0.13 * up; p[Z] -= 0.1 * up; p[R] += 0.5 * up;
   }
 
   // Those who wash standing do it sitting too, once they have sat down: the arms and head do the same, as much lower as the hips are.
@@ -438,7 +479,13 @@ export class Mover {
     for (let i = 0; i < 2; i++) { const sg = i ? -1 : 1, [A, B, C, R, F] = HAND[i], [X, Y, Z, T] = LEG[i]; p[A] = (sg * gx) / z; p[B] = gy; p[C] = gz; p[F] = 0.6; p[R] = 0.2; p[X] = sg * 0.13; p[Y] = 0.075; p[Z] = 0.18 + short * 0.25; p[T] = -0.3; }
   }
   swim(s, dt) {
-    const p = this.p, sp = this.pace, go = sat(sp / 1.5), frog = this.m.swim === "frog", ph = (this.phase = (this.phase + dt * (frog ? 0.62 + sp * 0.1 : (0.75 + sp * 0.3) / Math.sqrt(this.m.mass))) % 1), q = ph * TAU, deep = sat(-this.v.y); this.release(); this.four = this.low = 0;
+    this.stroke_(s, dt); if (!s.dive) return void (this.slant = 0);
+    // Under water the whole body points the way it is going
+    const p = this.p, go = sat(Math.hypot(this.pace, this.v.y) / 1.5), up = (this.slant = (this.slant || 0) + (clamp(Math.atan2(this.v.y, Math.max(this.pace, 0.4)), -0.95, 1.15) * go - (this.slant || 0)) * damp(6, dt)), a = up - (this.m.swim === "frog" ? 0.05 : 0.42) * go * sat(1 + up * 0.7), c = Math.cos(a), n = Math.sin(a), turn = (Y, Z) => { const y = p[Y] - p.hy, z = p[Z] - p.hz; p[Y] = p.hy + y * c + z * n; p[Z] = p.hz + z * c - y * n; };
+    p.pitch -= a; p.nod += a * (a < 0 ? 0.1 : 0.4) + 0.12 * go; for (let i = 0; i < 2; i++) { const [, B, C, R] = HAND[i], [, Y, Z, T] = LEG[i]; turn(B, C); turn(Y, Z); p[R] -= a; p[T] -= a; }
+  }
+  stroke_(s, dt) {
+    const p = this.p, sp = s.dive ? Math.hypot(this.pace, this.v.y) : this.pace, go = sat(sp / 1.5), frog = this.m.swim === "frog", ph = (this.phase = (this.phase + dt * (frog ? 0.62 + sp * 0.1 : (0.75 + sp * 0.3) / Math.sqrt(this.m.mass))) % 1), q = ph * TAU, deep = sat(-this.v.y); this.release(); this.four = this.low = 0;
     p.ear = 0.9; p.roll = clamp(-this.yawRate * 0.1, -0.35, 0.35); p.tail = 0.25 + go * 0.75;
     if (frog) {
       // Draw the legs up, kick, and glide on it

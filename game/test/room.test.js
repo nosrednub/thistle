@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createBody, step, DT } from "../shared/controller.js";
 import { doorway, rungs } from "../shared/things.js";
-import { Room, within, DEN, SLIP, HEAT, FROST } from "../shared/room.js";
+import { Room, within, DEN, SLIP, HEAT, FROST, STONE, LEAD } from "../shared/room.js";
 import { makeWorld } from "../shared/world.js";
 import { starfield } from "../shared/extras.js";
 import { tune, CAST } from "../shared/cast.js";
@@ -82,12 +82,21 @@ test("lift a crate, hide under it, put it down; others never learn who has it", 
   t.room.receive("p1", { type: "drop" }); assert.equal(h.item, null);
 });
 test("a found hider joins the search; three of them are searched for in practice", () => { const t = table(1); quick(t); assert.equal(t.room.list("hider").length, 3); t.run(3.2); assert.equal(t.room.phase, "seek"); for (const h of t.room.list("hider")) { assert.ok(Math.hypot(h.s.x - amber.home.x, h.s.z - amber.home.z) > 45); t.put(t.P(0), { x: h.s.x, y: h.s.y, z: h.s.z, h: 0.72 }); t.run(1); } assert.equal(t.room.phase, "results"); });
-test("Tag: contact passes it on, no tagging straight back, least time wins", () => {
+test("Tag: contact passes it on, whoever is caught is stone for fifteen seconds, least time wins", () => {
   const t = table(3); quick(t, { mode: "tag", tag: 60 }); assert.equal(t.room.phase, "tag"); assert.ok(t.room.ring.r > 40); const it = t.room.list("it")[0], [a, b] = t.room.list("runner"); for (const p of [it, a, b]) assert.ok(Math.hypot(p.s.x - t.room.ring.x, p.s.z - t.room.ring.z) <= t.room.ring.r);
-  t.put(it, flat(0)); t.put(a, flat(1.2)); t.put(b, flat(25)); t.run(4); assert.equal(it.role, "it", "a head start"); t.run(1.3); assert.equal(a.role, "it"); t.run(2); assert.equal(it.role, "runner", "safe for a moment"); t.run(2); assert.equal(it.role, "it");
+  t.put(it, flat(0)); t.put(a, flat(1.2)); t.put(b, flat(25)); t.run(LEAD - 1); assert.equal(it.role, "it", "a head start"); assert.equal(it.spent || 0, 0, "which costs nothing"); t.run(1.3); assert.equal(a.role, "it"); assert.equal(it.role, "runner"); assert.ok(a.stone > t.room.time + STONE - 1); assert.ok(t.of("p1", "snap").at(-1).p.filter((q) => q.sn).every((q) => q.id === a.id)); t.run(STONE - 1); assert.equal(it.role, "runner", "stone tags nobody"); t.run(1.5); assert.equal(it.role, "it");
   t.put(it, flat(12)); t.run(60); const r = t.of("p1", "results")[0]; assert.match(r.why, /least/); assert.equal(r.side, b.id);
 });
-test("Tag needs two", () => { const t = table(1); quick(t, { mode: "tag" }); assert.equal(t.room.phase, "lobby"); assert.equal(t.of("p0", "event", "alone").length, 1); });
+test("Tag: a trail to the nearest runner that goes cold close by, and nobody is shown who is out of sight", () => {
+  const t = table(2); quick(t, { mode: "tag" }); const it = t.room.list("it")[0], h = t.room.list("runner")[0]; t.run(LEAD + 0.5); t.put(it, flat(0)); t.put(h, flat(25)); t.clear(); t.run(0.6);
+  const far = t.of(it.id, "scent").at(-1); assert.ok(!far.near); assert.ok(Math.hypot(far.x - h.s.x, far.z - h.s.z) < 4, "roughly"); assert.equal(t.of(h.id, "scent").length, 0); t.put(h, flat(8)); t.run(0.6); assert.ok(t.of(it.id, "scent").at(-1).near); assert.ok(!("x" in t.of(it.id, "scent").at(-1)));
+  const s = amber.spots.find((q) => q.owner === "cave" && !amber.col.clear(q.x, q.y + 0.7, q.z, q.x, q.y + 30, q.z)); t.put(h, { x: s.x, y: s.y, z: s.z, h: 0.72 }); t.clear(); t.run(0.3); assert.ok(t.of(it.id, "snap").every((m) => !m.p.length));
+});
+test("alone, computer players make up the numbers, and they leave with the round", () => {
+  for (const [mode, n] of [["tag", 3], ["sardines", 4]]) { const t = table(1); quick(t, { mode }); assert.equal(t.room.players.size, n, mode); assert.ok([...t.room.players.values()].filter((p) => p.npc).every((p) => p.name)); t.run(20); assert.deepEqual(Object.keys(t.box).filter((id) => id.startsWith("npc")), [], "nothing is sent to them"); t.room.receive("p0", { type: "stop" }); t.run(1); assert.equal(t.room.players.size, 1); }
+  const t = table(2); quick(t, { mode: "tag", bots: 3, skill: "tricky" }); assert.equal(t.room.players.size, 5); t.room.receive("p0", { type: "settings", skill: "__proto__" }); assert.equal(t.room.settings.skill, "tricky");
+});
+test("computer players chase, tag and get away at every level of difficulty", () => { for (const skill of ["easy", "tricky"]) { const t = table(1); quick(t, { mode: "tag", tag: 180, bots: 3, skill }); let turns = 0, was = null; for (let i = 0; i < 90 * 20; i++) { t.room.tick(0.05); const it = t.room.list("it")[0]; if (it && it !== was) (was = it), turns++; if (it && !it.bot && i % 40 === 0) t.room.become(t.room.list("runner")[0], it); } assert.ok(turns > 1, `${skill}: ${turns}`); for (const p of t.room.players.values()) assert.ok(Number.isFinite(p.s.x + p.s.y + p.s.z)); } });
 test("another round stays on this island; a new one grows only when the host asks", () => {
   const t = table(2); quick(t); t.room.receive("p0", { type: "stop" }); t.room.receive("p0", { type: "start" }); assert.equal(t.room.phase, "hide"); assert.equal(t.room.world, amber); t.room.receive("p0", { type: "stop" });
   t.room.receive("p0", { type: "start", fresh: true }); assert.equal(t.room.phase, "load"); t.run(2); assert.equal(t.room.phase, "load"); t.room.receive("p0", { type: "ready" }); assert.equal(t.room.phase, "load"); t.room.receive("p1", { type: "ready" }); assert.equal(t.room.phase, "hide"); assert.equal(t.room.world, moss);
@@ -163,7 +172,7 @@ test("sardines: one hides, finders squeeze in, the last one out ends it", () => 
   const t = table(4); quick(t, { mode: "sardines" }); assert.equal(t.room.list("hider").length, 1); assert.equal(t.room.list("seeker").length, 3); const h = t.room.list("hider")[0], [a, b, c] = t.room.list("seeker"); t.put(h, flat(0)); [a, b, c].forEach((p) => t.put(p, { ...flat(25), y: 160 })); t.run(10.2); assert.equal(t.room.phase, "seek"); t.clear();
   t.put(a, flat(1)); t.run(0.3); assert.equal(a.role, "hider"); assert.equal(t.room.phase, "seek"); assert.equal(t.of(b.id, "event", "squeezed").length, 1); assert.ok(!JSON.stringify(t.of(b.id, "event", "squeezed")).includes('"x"'), "nobody is told where"); t.put(b, flat(1.4)); t.run(0.3); assert.equal(b.role, "hider"); t.put(c, flat(2.2)); t.run(1); assert.equal(t.room.phase, "results"); const r = t.of(a.id, "results")[0]; assert.match(r.why, new RegExp(`${c.name} was the last`)); assert.deepEqual([a, b, c].map((p) => p.place), [1, 2, 3]);
 });
-test("sardines needs three", () => { const t = table(2); quick(t, { mode: "sardines" }); assert.equal(t.room.phase, "lobby"); assert.equal(t.of("p0", "event", "alone")[0].need, 3); });
+test("sardines for two is filled up to three", () => { const t = table(2); quick(t, { mode: "sardines" }); assert.equal(t.room.phase, "hide"); assert.equal(t.room.players.size, 3); });
 test("eight play every game, and the referee has time to spare", () => {
   for (const mode of ["hide", "tag", "stars", "sardines"]) { const t = table(8); quick(t, { mode }); t.run(11); for (let i = 0; i < 8; i++) t.put(t.P(i), flat(i * 3)); const c = process.cpuUsage(); t.run(20); const ms = (process.cpuUsage(c).user / 1000) / 400; assert.ok(ms < 4, `${mode} ${ms.toFixed(2)} ms a tick`); t.room.join("p8", "Ninth"); assert.equal(t.of("p8", "full").length, 1); const big = Math.max(...t.of("p0", "snap").map((m) => JSON.stringify(m).length)); assert.ok(big < 1200, `${big}`); }
 });

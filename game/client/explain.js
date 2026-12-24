@@ -10,7 +10,7 @@ const MARKS = {
   area: [svg(`<circle cx="12" cy="12" r="9.5" fill="${AREA}44" stroke="${AREA}" stroke-width="3"/>`), "Search area", "Somebody is hiding inside each circle. The circles shrink as time passes."],
   mine: [svg(`<circle cx="12" cy="12" r="9.5" fill="${AREA}44" stroke="${AREA}" stroke-width="3"/>`), "Where they are looking", "Seekers can see this circle, and know you are inside it. It shrinks as time passes."],
   den: [svg('<circle cx="12" cy="12" r="8" fill="#8fd8c899" stroke="#2f8c80" stroke-width="3"/>'), "Your den", "Leave it and birds give you away, except when you slip away."],
-  ring: [svg('<circle cx="12" cy="12" r="9.5" fill="#ffcf5a44" stroke="#e0a93a" stroke-width="3"/>'), "The edge of the game", "Stay inside it while you play Tag."],
+  ring: [svg('<circle cx="12" cy="12" r="9.5" fill="#ffcf5a44" stroke="#e0a93a" stroke-width="3"/>'), "The edge of the game", "Nobody can leave it while you play Tag."],
   lair: [svg('<circle cx="12" cy="12" r="9.5" fill="#ffb52e44" stroke="#d98a10" stroke-width="3"/>'), "The sleeping bear", "Its honey is in the middle. Carry pots out past the edge."],
   stars: [svg('<path d="m12 2 3 7 7 .6-5.4 4.8 1.7 7.2L12 17.7 5.7 21.6l1.7-7.200L2 9.600 9 9Z" fill="#ffcf4a" stroke="#7a4a10" stroke-width="1.6"/>'), "A star", "Touch it to take it."],
   friend: [PAW("#3f8a4c"), "An animal in trouble", "Seekers can help it, and it will help them look."],
@@ -33,6 +33,7 @@ export const page = () => `<h2>What you see</h2><dl class="signs">
   <dt>${bars}</dt><dd><b>How warm your wisp is</b>Under the clock while you seek. More bars mean somebody hiding is closer.</dd>
   <dt><span style="color:#ffc58f">▲</span></dt><dd><b>The way to the search area</b>The nearest circle, and how far it is to its edge.</dd>
   <dt><span class="bars one"><i style="background:#b6e35c"></i></span></dt><dd><b>Your strength</b>Climbing and gliding use it up. It comes back on firm ground. When it turns red you are worn out, and need a rest first.</dd>
+  <dt><span class="bars one"><i style="background:#7fd4f0"></i></span></dt><dd><b>Your breath</b>The same bar, blue while you are under water. When it runs out you float up for air.</dd>
   <dt><b>Fern · 4</b></dt><dd><b>Points</b>A seeker earns 2 for each find. A hider earns 3 for never being found, or 1 for being the last one found.</dd></dl>
   <h2>On the map</h2><dl class="signs">${Object.keys(MARKS).filter((k) => k !== "mine").map(row).join("")}</dl>`;
 
@@ -59,6 +60,13 @@ const FIRST = [
   ["birds", (s) => s.seeking && s.birds, "Birds fly up when somebody leaves their den. The place is marked on your map for a short while."],
   ["tired", (s) => s.tired, "The bar is red because you are worn out. Stand on firm ground until it fills up."],
   ["strength", (s) => s.strength < 0.7, "The green bar is your strength. Climbing and gliding use it up, and it comes back on firm ground."],
+  ["it", (s) => s.tag && s.it, "The arrow under the clock leads you to the nearest runner. Get close and you reach out by yourself. {use} throws you forward for a longer reach."],
+  ["runner", (s) => s.tag && s.runner, "Whoever is it knows roughly which way you are. Once they are near, the trail goes cold: crouch in leaves or behind something with {hide} and they have to look for you."],
+  ["dream", (s) => s.dream, "You nodded off! Everybody can see what you are dreaming of. Move to wake up."],
+  ["bubbles", (s) => s.bubbles, "Bubbles are coming up nearby. There may be a cave with air in it down there. {hide} dives."],
+  ["swims", (s) => s.swims, "{hide} dives here. Things are hidden on the bed of the lake and the sea."],
+  ["dives", (s) => s.dives, "Look down or up and swim that way. {jump} takes you up and {hide} takes you down. The blue bar is your breath. When it runs out you float up by yourself."],
+  ["airy", (s) => s.airy, "There is air in this cave, so you can stay as long as you like. The way out is back under the water: {hide} dives."],
   ["edge", (s) => s.tag, "The yellow circle on your map is the edge of the game. Stay inside it."],
   ...Object.keys(CHARM).flatMap((k) => [0, 1].map((side) => [`${k}${side}`, (s) => (side ? s.seeking : s.hiding) && s.charms[k], `${CHARM[k][side]} Use it with {c${1 + Object.keys(CHARM).indexOf(k)}}.`])),
 ];

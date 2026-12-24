@@ -28,8 +28,8 @@ export class Honey {
     if (away) return `The bear and its honey, ${Math.round(away)} m away`;
     if (mood === "looking") return "It is looking around. Keep perfectly still!";
     if (mood === "stirring") return "The snoring stopped. Freeze, or get out of its sight!";
-    if (noisy > 0) return "Too loud! It is sleeping lightly. Crouch to go quietly";
-    return carrying ? "Sound asleep. Carry the pot out of the ring" : "Sound asleep. Tiptoe in and take a pot of honey";
+    if (noisy > 0) return "Too loud! It is sleeping lightly. Tiptoe with {hide}";
+    return carrying ? "Sound asleep. Carry the pot out of the ring" : "Sound asleep. Tiptoe in with {hide} and take a pot";
   }
   tint() { return !this.h || this.h.mood === "asleep" ? "#ffb52e" : this.h.mood === "stirring" ? "#ff8a3c" : "#ff5a3c"; }
   // It snores for as long as it sleeps. When that stops, look out.

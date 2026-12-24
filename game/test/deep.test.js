@@ -74,10 +74,10 @@ for (const seed of seeds) {
     ends.forEach((e, i) => { const d = follow(w, g.path(e.k), [0, 1, 3, 4][i % 4]); if (d > 3) bad.push(`${CAST[[0, 1, 3, 4][i % 4]].name} stopped ${d.toFixed(0)} m from ${e.n}`); }); assert.deepEqual(bad, []);
   });
   test(`${seed}: nobody falls out of the world or hardly ever into the rock, however they blunder about`, (t_) => {
-    const w = world(seed), d = w.deep, old = w.spots.filter((q) => !q.added), r = stream(seed, "blunder"), env = { col: w.col, water: w.water, ropes: w.ropes, updrafts: w.updrafts, limit: w.limit }, lost = []; let within = 0;
+    const w = world(seed), d = w.deep, r = stream(seed, "blunder"), env = { col: w.col, water: w.water, ropes: w.ropes, updrafts: w.updrafts, limit: w.limit }, lost = []; let within = 0;
     const roofed = Array.from(d.under.keys()).filter((k) => d.under[k]), skin = (k) => ({ x: (k % N) * S - HALF, z: floor(k / N) * S - HALF, y: d.L[k] + 3 }), high = (x, z) => ({ x, z, y: (w.col.ray(x, 190, z, 0, -1, 0, 260)?.y ?? w.height(x, z)) + 0.3 });
     const from = [
-      () => { const s = r.pick(old); return { x: s.x, y: s.y + 0.05, z: s.z }; }, // out of a hiding place
+      () => { const s = r.pick(w.spots); return { x: s.x, y: s.y + 0.05, z: s.z, added: s.added }; }, // out of a hiding place
       () => { const q = r.pick(d.shafts), a = r.next() * 6.28, e = r.range(0, q.r + 4); const x = q.ex + sin(a) * e, z = q.ez + cos(a) * e; return { x, y: max(q.ey, turf(w, x, z)) + 8, z }; }, // down a hole, or onto its rim
       () => { const q = r.pick(d.halls), x = q.x + r.range(-9, 9), z = q.z + r.range(-9, 9), y = w.height(x, z) + 0.1; return w.col.touches(x, y + 0.8, z, 0.4) || d.air(x, y + 0.8, z) < 0 ? null : { x, y, z }; },
       () => { const s = skin(r.pick(roofed)); return high(s.x, s.z); }, // over the top of the mountain
@@ -88,7 +88,7 @@ for (const seed of seeds) {
       for (let t = 0; t < 60 * 14; t++) {
         if (t % 50 === 0) a += r.range(-1.6, 1.6); step(s, { x: sin(a), z: cos(a), f: 1, r: 0, jump: t % 90 < 25, jumpPressed: t % 90 === 0, crouchPressed: t % 333 === 332 }, DT, env);
         if (t % 6 === 0) { const k = cell(s.x, s.z), below = d.under[k] && s.y < turf(w, s.x, s.z) - 2; deepIn = below && d.air(s.x, s.y + 0.6, s.z) < -1.2 ? deepIn + 1 : 0; if (below) within++; }
-        if (!Number.isFinite(s.x + s.y + s.z) || s.y < w.height(s.x, s.z) - 0.7 || deepIn > 4) { lost.push(`${s.y < w.height(s.x, s.z) - 0.7 ? "out" : "rock"} ${i % 5}: ${s.mode} ${[s.x, s.y, s.z].map((v) => v.toFixed(1))} from ${[p.x, p.y, p.z].map((v) => v.toFixed(1))}, ${d.air(s.x, s.y + 0.6, s.z).toFixed(1)} in air`); break; }
+        if (!Number.isFinite(s.x + s.y + s.z) || s.y < w.height(s.x, s.z) - 0.7 || (deepIn > 4 && !p.added)) { /* the rooms in hollow rocks are not in the map of where the mountain has air */ lost.push(`${s.y < w.height(s.x, s.z) - 0.7 ? "out" : "rock"} ${i % 5}: ${s.mode} ${[s.x, s.y, s.z].map((v) => v.toFixed(1))} from ${[p.x, p.y, p.z].map((v) => v.toFixed(1))}, ${d.air(s.x, s.y + 0.6, s.z).toFixed(1)} in air`); break; }
       }
     }
     assert.ok(within > 1000, "most of it was spent below"); assert.deepEqual(lost.filter((q) => q.startsWith("out")), []);
@@ -119,3 +119,13 @@ for (const seed of seeds) {
     for (const run of runs) for (const way of [run, [...run].reverse()]) { const a = way[1], b = way.at(-2), s = createBody({ x: a.x, y: a.y + 0.2, z: a.z }); let at = 1; for (let t = 0; t < 60 * 40 && at < way.length - 2; t++) { while (at < way.length - 2 && flat(s, way[at + 1]) < 0.9) at++; const q = way[at + 1], d = flat(q, s) || 1; step(s, { x: ((q.x - s.x) / d) * 0.6, z: ((q.z - s.z) / d) * 0.6, f: 1, r: 0 }, DT, env); if (s.y < q.y - 4) break; } assert.ok(flat(s, b) < 2.5 && abs(s.y - b.y) < 2, `bridge from ${round(a.x)},${round(a.z)}: ${flat(s, b).toFixed(1)} m short, ${s.mode}`); }
   });
 }
+
+// Climbing in a cramped corner used to press somebody down through the land. These places did it.
+test("nobody is pressed down through the land while climbing in a corner", () => {
+  const w = world("Deep Moss"), carts = w.spots.filter((q) => q.owner.includes("cart")), r = stream("Deep Moss", "carts"), env = { col: w.col, water: w.water, ropes: w.ropes, updrafts: w.updrafts, limit: w.limit }, out = []; assert.ok(carts.length);
+  for (let i = 0; i < 240; i++) {
+    const p = r.pick(carts), s = createBody({ x: p.x, y: p.y + 0.05, z: p.z }), T = tune(i % 8); let a = r.next() * 6.28;
+    for (let t = 0; t < 60 * 14; t++) { if (t % 50 === 0) a += r.range(-1.6, 1.6); step(s, { x: sin(a), z: cos(a), f: 1, r: 0, jump: t % 90 < 25, jumpPressed: t % 90 === 0, crouch: t % 700 > 560, crouchPressed: t % 333 === 332 }, DT, env, T); if (s.y < w.height(s.x, s.z) - 0.6) { out.push(`${s.mode} ${[s.x, s.y, s.z].map((v) => v.toFixed(1))}`); break; } }
+  }
+  assert.deepEqual(out, []);
+});

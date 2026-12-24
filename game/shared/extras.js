@@ -62,6 +62,9 @@ export function extras(w, seed, put, gather) {
 export function starfield(w, at, salt = 0) {
   const r = stream(w.seed, "stars", at.id, salt), out = [], near = (q, a, b) => { const d = flat(q, at); return d >= a && d <= b; }, add = (p) => p && out.every((q) => hypot(q.x - p.x, q.y - p.y, q.z - p.z) > 13) && !w.col.touches(p.x, p.y, p.z, 0.25) && out.push(p);
   const fill = (list, n, make) => { for (const q of r.shuffle(list.slice())) { if (n <= 0) return; if (add(make(q))) n--; } };
+  // One in a cave under water, and one on the bed of a lake or the sea
+  fill((w.pockets || []).filter((q) => near(q, 0, 230)), 1, (q) => ({ ...q.star, y: q.ledge.y + 1, x: q.ledge.x, z: q.ledge.z, how: "cave" }));
+  for (let t = 0, want = out.length + 1; w.pockets?.length && t < 400 && out.length < want; t++) { const [x, z] = around(r, at, 20, 190), y = w.height(x, z), d = w.water(x, z) - y; if (d > 3.5 && d < 13 && hypot(x, z) < 460) add({ x, y: y + 1, z, how: "bed" }); }
   fill(w.ropes.filter((q) => !q.steep && near({ x: (q.a.x + q.b.x) / 2, z: (q.a.z + q.b.z) / 2 }, 0, 200)), 2, ({ a, b, sag }) => { const u = r.range(0.35, 0.65); return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u - 4 * sag * u * (1 - u) - 1, z: a.z + (b.z - a.z) * u, how: "rope" }; });
   fill(w.updrafts.filter((q) => near(q, 0, 230)), 2, (q) => ({ x: q.x, y: q.y + min(26, (q.h - q.y) * 0.62), z: q.z, how: "wind" }));
   fill([...w.things, ...w.flora].filter((q) => !q.added && q.k.shape && !q.k.soft && q.k.kind !== "isle" && near(q, 12, 170) && q.k.shape.hi[1] * q.s > 3.4), 4, (q) => { const up = w.headroom ? w.headroom(q) : 70, h = w.col.ray(q.x, q.y + up, q.z, 0, -1, 0, up + 10); return h && h.y > q.y + 3 && h.ny > 0.35 ? { x: q.x, y: h.y + 1, z: q.z, how: "top" } : null; });
