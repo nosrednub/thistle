@@ -149,6 +149,10 @@ In Tag and Sardines the menu has a number of computer players and a difficulty: 
 | `client/map.js`, `lessons.js`, `looks.js` | The map and replay, the tutorial, hats and characters |
 | `client/explain.js` | What every mark on the map and screen means |
 
+## When something goes wrong
+
+An error in one picture is written down and the game goes on. If the graphics card is lost and does not come back within ten seconds, if every picture fails, or if a world is still growing after a minute, the page loads itself again and carries on in the same place or the same room (`restart` in `client/fresh.js`), at most three times in five minutes. On glass, a new thumb always takes over the stick, because a tablet does not always report that a finger has gone. Settings has "Copy trouble report"; nothing is sent by itself.
+
 ## Known limits
 
 - The host's browser is the server. If the host leaves, the next player becomes the host within a second or two: everybody keeps their place, points and settings, only the round is lost, and the room gets a new code. If the host vanishes without a word (a crash, a dead battery), the others wait about a minute for them first, and check that the old room is really gone. A guest who drops has a minute to come back to the same place, and the game tries by itself.

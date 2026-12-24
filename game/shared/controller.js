@@ -416,10 +416,21 @@ function tight(s, col, wx, wz) {
 // you push against, crawling or sliding under what is low, catching ropes. A press of jump in the
 // air opens the leaf until it is let go of; holding on through a jump opens it for as long as you
 // hold. drop lets go of a rope, a wall or the leaf.
+// Nobody leaves the world or the Tag ring, however they travel. Whoever is outside already can move
+// about and come back in, but gets no further away. They are never pulled in from a distance: with rock
+// in between that was undone at every step, and they hung in the air for good.
+function edge(s, env, x0, y0, z0) {
+  const cx = env.ring?.x || 0, cz = env.ring?.z || 0, r = Math.max(env.ring?.r || env.limit || Infinity, Math.hypot(x0 - cx, z0 - cz)), x = s.x - cx, z = s.z - cz, d = Math.hypot(x, z);
+  if (d <= r) return;
+  if (GUIDED.has(s.mode)) {
+    s.x = x0; s.y = y0; s.z = z0; s.vx = s.vy = s.vz = 0;
+    if (s.mode !== "row") { s.rope = s.mantle = null; s.ropeWait = 0.9; s.cut = false; drop(s, 0.25); }
+  } else { s.x = cx + (x / d) * r; s.z = cz + (z / d) * r; clip(s, -x / d, 0, -z / d); }
+}
 const chest = (s) => s.y + (s.mode === "climb" ? HALFWAY : 0.36), GUIDED = new Set(["mantle", "zip", "row"]);
 export function step(s, u, dt, env, T = TUNE) {
   if (T.frame) s.frame = T.frame;
-  const { x, y, z, mode } = s, c = chest(s); move(s, u, dt, env, T);
+  const { x, y, z, mode } = s, c = chest(s); move(s, u, dt, env, T); edge(s, env, x, y, z);
   if (GUIDED.has(mode) || GUIDED.has(s.mode)) return;
   // Nobody passes through a surface from its outside. Coming out of one is always allowed.
   const e = chest(s), dx = s.x - x, dy = e - c, dz = s.z - z, l = Math.hypot(dx, dy, dz); if (l < 1e-5) return;
@@ -598,14 +609,6 @@ function move(s, u, dt, env, T) {
   }
   // Scrabbling down something too steep: claws out, never a free fall.
   if (s.mode === "air" && s.skid && s.vy < -7) s.vy += (-7 - s.vy) * (1 - Math.exp(-6 * dt));
-  // Nobody glides out of the world.
-  const far = Math.hypot(s.x, s.z);
-  if (env.limit && far > env.limit && !env.ring) {
-    const nx = -s.x / far, nz = -s.z / far;
-    s.x = -nx * env.limit; s.z = -nz * env.limit;
-    clip(s, nx, 0, nz);
-  }
-  if (env.ring) { const x = s.x - env.ring.x, z = s.z - env.ring.z, d = Math.hypot(x, z); if (d > env.ring.r) { s.x = env.ring.x + (x / d) * env.ring.r; s.z = env.ring.z + (z / d) * env.ring.r; clip(s, -x / d, 0, -z / d); } }
   if (s.mode === "swim") { if (floor && env.water(s.x, s.z, s.y) - s.y < 0.92 && wish) (s.mode = "ground"), (s.vy = 0), (s.gx = floor.nx), (s.gy = floor.ny), (s.gz = floor.nz); return; }
   // Hold on to the ground over small dips
   if (grounded && s.mode !== "air" && !floor) {

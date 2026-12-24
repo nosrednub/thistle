@@ -28,7 +28,7 @@ export function sticks(p, rest) {
 
 export class Input {
   constructor(canvas) {
-    this.down = new Set(); this.hits = new Set(); this.padDown = new Set(); this.rest = {};
+    this.pressed = new Map(); this.down = new Set(); this.hits = new Set(); this.padDown = new Set(); this.rest = {};
     this.mx = this.my = 0; this.thumb = null;
     this.sens = +(localStorage.sens || 1); this.shake = localStorage["hs.rumble"] !== "0";
     this.kind = matchMedia("(pointer: coarse)").matches ? "touch" : "keys"; this.brand = "xbox";
@@ -101,7 +101,11 @@ export class Input {
   // Left side of the glass: a stick wherever the thumb lands. Right side: drag to look.
   fingers() {
     const c = this.canvas, held = new Map(), REACH = 58;
-    c.addEventListener("pointerdown", (e) => { if (e.pointerType !== "touch" || !this.active) return; e.preventDefault(); try { c.setPointerCapture(e.pointerId); } catch {} const left = !this.pads && e.clientX < innerWidth * 0.42 && ![...held.values()].some((h) => h.left); held.set(e.pointerId, { left, x: e.clientX, y: e.clientY, t: performance.now(), far: 0 }); if (left) this.thumb = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 }; });
+    c.addEventListener("pointerdown", (e) => { if (e.pointerType !== "touch" || !this.active) return; e.preventDefault(); try { c.setPointerCapture(e.pointerId); } catch {} 
+      // A tablet does not always say when a finger has gone. The first finger down means there were no others,
+      // and a new thumb on the left always takes over, or a lost one would hold the stick for ever.
+      if (e.isPrimary) held.clear(); const left = !this.pads && e.clientX < innerWidth * 0.42; if (left) for (const [i, h] of held) if (h.left) held.delete(i);
+      held.set(e.pointerId, { left, x: e.clientX, y: e.clientY, t: performance.now(), far: 0 }); if (left) this.thumb = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 }; });
     c.addEventListener("pointermove", (e) => {
       const h = held.get(e.pointerId); if (!h) return; const dx = e.clientX - h.x, dy = e.clientY - h.y;
       if (h.left) { const l = Math.hypot(dx, dy); h.far = Math.max(h.far, l); if (l > REACH) (h.x = e.clientX - (dx / l) * REACH), (h.y = e.clientY - (dy / l) * REACH); this.thumb = { x: h.x, y: h.y, dx: e.clientX - h.x, dy: e.clientY - h.y }; }
@@ -110,6 +114,9 @@ export class Input {
     // A quick tap on the world does whatever is within reach
     const up = (e) => { const h = held.get(e.pointerId); if (h?.left) this.thumb = null; if (h && e.type === "pointerup" && h.far < 9 && performance.now() - h.t < 260) (this.hits.add("tap"), (this.tapAt = { x: e.clientX, y: e.clientY })); held.delete(e.pointerId); };
     c.addEventListener("pointerup", up); c.addEventListener("pointercancel", up); this.lift = () => (held.clear(), (this.thumb = null), this.cross?.());
+    // No fingers on the glass at all: let go of everything, whatever was or was not reported
+    let n = 0; addEventListener("pointerdown", () => n++, true);
+    for (const t of ["touchend", "touchcancel"]) addEventListener(t, (e) => { if (e.touches.length) return; const was = n; setTimeout(() => { if (n !== was) return; this.lift(); for (const [b, k] of this.pressed) this.down.delete(k), b.classList.remove("on"); this.pressed.clear(); }, 250); }, { capture: true, passive: true });
   }
   // Arrows to walk with, as in Minecraft. A thumb can slide from one to the next without lifting,
   // and the corners go both ways at once. The middle does nothing, so a thumb can rest there.
@@ -123,8 +130,8 @@ export class Input {
   }
   // A button on the glass that works like a key
   button(e, k) {
-    const off = () => (this.down.delete(k), e.classList.remove("on"));
-    e.addEventListener("pointerdown", (v) => { v.preventDefault(); v.stopPropagation(); if (!this.active) return; try { e.setPointerCapture(v.pointerId); } catch {} this.hits.add(k); this.down.add(k); e.classList.add("on"); });
+    const off = () => (this.pressed.delete(e), this.down.delete(k), e.classList.remove("on"));
+    e.addEventListener("pointerdown", (v) => { v.preventDefault(); v.stopPropagation(); if (!this.active) return; try { e.setPointerCapture(v.pointerId); } catch {} this.hits.add(k); this.down.add(k); this.pressed.set(e, k); e.classList.add("on"); });
     for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) e.addEventListener(t, off);
     e.addEventListener("contextmenu", (v) => v.preventDefault());
   }

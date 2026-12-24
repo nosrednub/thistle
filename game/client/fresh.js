@@ -12,4 +12,9 @@ export function renew(script, then = null, query = {}) {
   try { if (sessionStorage[TRIED] === script) return false; sessionStorage[TRIED] = script; then ? (sessionStorage[KEEP] = JSON.stringify({ ...then, at: Date.now() })) : delete sessionStorage[KEEP]; } catch { return false; }
   const q = new URLSearchParams(location.search); q.delete("t"); for (const [k, v] of Object.entries(query)) q.set(k, v); q.set("t", Date.now()); location.replace(`${location.pathname}?${q}`); return true;
 }
+// The game cannot go on in this page. Load it again and pick up from there, but not over and over.
+export function restart(then, query = {}) {
+  try { const l = JSON.parse(sessionStorage["hs.restarts"] || "[]").filter((t) => Date.now() - t < 300000); if (l.length >= 3) return false; sessionStorage["hs.restarts"] = JSON.stringify([...l, Date.now()]); sessionStorage[KEEP] = JSON.stringify({ ...then, at: Date.now() }); } catch { return false; }
+  location.replace(`${location.pathname}?${new URLSearchParams({ ...query, t: Date.now() })}`); return true;
+}
 export function carried() { try { const q = JSON.parse(sessionStorage[KEEP] || "null"); delete sessionStorage[KEEP]; return q && Date.now() - q.at < 60000 ? q : null; } catch { return null; } }

@@ -44,6 +44,8 @@ export function outside(w, env, s, trail = []) {
   }
   return w.deep ? null : back();
 }
+// The last resort is a campfire, and in Tag it has to be the one inside the ring.
+const fire = (w, { ring }) => ring ? w.hearths.reduce((a, b) => (hypot(b.x - ring.x, b.z - ring.z) < hypot(a.x - ring.x, a.z - ring.z) ? b : a)) : w.hearths[0];
 // Watches one body. Call it with every step; it returns a place to be put when they are stuck.
 export class Watch {
   constructor() { this.reset(); }
@@ -62,5 +64,5 @@ export class Watch {
     const q = this.look.next(); if (!q.done) return null;
     this.look = null; this.still = 0; return q.value ? null : this.found(s, w, env);
   }
-  found(s, w, env) { const at = outside(w, env, s, this.trail) || w.hearths[0].spots[0]; this.reset(); return at; }
+  found(s, w, env) { const at = outside(w, env, s, this.trail) || fire(w, env).spots[0]; this.reset(); return at; }
 }

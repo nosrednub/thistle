@@ -27,7 +27,7 @@ import { Honey, pot } from "./honey.js";
 import { Lessons } from "./lessons.js";
 import * as net from "./net.js";
 import * as sound from "./sound.js";
-import { newer, renew, carried } from "./fresh.js";
+import { newer, renew, restart, carried } from "./fresh.js";
 import { HATS, hat, has, stats, earn, wear, become } from "./looks.js";
 
 const $ = (id) => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), damp = (r, dt) => 1 - Math.exp(-r * dt), { hypot } = Math;
@@ -867,8 +867,18 @@ function lights(dt, s) {
   const to = lessons?.target || pin || (idle() && people() > 1 && home && hypot(home.x - s.x, home.z - s.z) > 25 ? home : null); beam.visible = !!to; if (to) { const r = hypot(to.x - s.x, to.z - s.z); beam.position.set(to.x, to.y ?? world.height(to.x, to.z), to.z); const w = clamp(r * 0.008, 0.25, 3); beam.scale.set(w, 1, w); beam.material.uniforms.a.value = clamp((r - 2) / 10, 0.1, 0.75); if (pin && !lessons && r < 5) pin = null; }
 }
 let last = performance.now(), mySteps = 0;
-function frame(t) {
-  requestAnimationFrame(frame);
+// One bad moment must not stop the game. An error is written down and the next picture is tried as usual.
+let bad = 0, sick = 0; const trouble = [];
+function wrong(what) { const text = String(what?.stack || what).slice(0, 500), l = trouble.at(-1); if (l?.text === text) return void l.n++; trouble.push({ text, n: 1, t: Math.round(now), mode: body.mode, phase: room?.phase }); if (trouble.length > 12) trouble.shift(); console.error(what); try { localStorage["hs.trouble"] = JSON.stringify(trouble); } catch {} }
+function frame(t) { requestAnimationFrame(frame); try { turn(t); bad = 0; } catch (e) { bad++; wrong(e); } }
+// Once a second: has the graphics card gone and not come back, has a world stopped growing, or does every
+// picture fail? Then load the page again and go on from the same place.
+setInterval(() => {
+  if (!link || document.hidden) return void (sick = 0); const why = stage.lost ? "the graphics card was lost" : bad > 40 ? "every picture failed" : busy ? "a world did not finish" : ""; sick = why ? sick + 1 : 0;
+  if (sick < (busy ? 60 : stage.lost ? 10 : 2)) return; sick = -30; wrong("Started again: " + why); const code = link.code, seed = world.seed, spot = { x: body.x, y: body.y, z: body.z, yaw: body.yaw };
+  const kind = !code ? "solo" : link.room ? "host" : "join"; if (!restart({ do: kind, code, spot, settings: room?.settings }, kind === "join" ? { room: code } : { seed })) leave("The game stopped and could not start again by itself. Close the page and open it again.");
+}, 1000);
+function turn(t) {
   const real = (t - last) / 1000, dt = clamp(real, 0.0001, 0.1); last = t; now += Math.max(0, Math.min(real, 5));
   if (!world || !stage.w || !chart) return;
   const look = input.poll(dt, !link || menuOpen || mapOpen);
@@ -970,6 +980,12 @@ function clear() {
 for (const k of ["host", "solo", "learn", "daily"]) $(k).onclick = () => enter(k);
 $("title").querySelector("form").onsubmit = (e) => (e.preventDefault(), enter("join"));
 $("prev").onclick = () => pick(stats().kind - 1); $("next").onclick = () => pick(stats().kind + 1);
+// What went wrong, if anything did, to paste into a message. No names, and nothing is sent by itself.
+$("report").onclick = async () => {
+  let old = "[]"; try { old = localStorage["hs.trouble"] || "[]"; } catch {}
+  const text = JSON.stringify({ trouble: JSON.parse(old), now: { minutes: +(now / 60).toFixed(1), seed: world?.seed, phase: room?.phase, mode: body.mode, busy, tucked, low, carry, lost: !!stage.lost, level: stage.level, scale: +stage.scale.toFixed(2), input: input.kind, held: [...input.down], thumb: !!input.thumb }, browser: navigator.userAgent }, null, 1);
+  try { await navigator.clipboard.writeText(text); $("report").textContent = "Copied. Paste it into a message"; } catch { $("report").textContent = "This browser would not copy it"; }
+};
 $("resume").onclick = $("backtop").onclick = closeMenu; $("menu").onclick = (e) => e.target === $("menu") && closeMenu(); $("quit").onclick = () => leave(); $("unstick").onclick = () => {
   closeMenu(); const again = now - freed < 60, at = !again && outside(world, { col, water: world.water, ropes: world.ropes, updrafts: world.updrafts, limit: world.limit, ring: room.phase === "tag" ? room.ring : null }, body, watch.trail);
   if (at) return setFree(at), void toast("You are on open ground close by. Still stuck? Press it again to go to a campfire.", 6);
@@ -1019,6 +1035,6 @@ addEventListener("keydown", (e) => { if (e.code !== "Escape") return; if (!link)
 if (params.has("daily")) ($("daily").className = "go"), ($("host").className = "");
 wardrobe();
 // A link can name an island, but only for the first visit: refresh, and a new one grows
-loadWorld(params.has("daily") ? today() : params.get("seed")?.slice(0, 24) || newSeed(Math.random, !visited().length || aged(navigator.userAgent) ? "isle" : undefined)).then(() => { $("title").hidden = false; if (params.has("seed")) $("title").querySelector(".sub").textContent = params.has("v") && +params.get("v") !== VERSION ? "This link is from an older version of the game, so the island has changed since." : `Somebody wants to show you ${world.seed}. Go and get lost in it.`; if (params.has("seed") || params.has("daily")) history.replaceState(null, "", location.pathname + (params.has("room") ? `?room=${params.get("room")}` : "")); if (carry_?.do === "join" && carry_.code) ($("code").value = carry_.code), enter("join"); else if (carry_?.do === "host") enter("host"); }).catch((e) => { sorry("The world would not grow", "Something went wrong while making it. Load the page again for another one."); throw e; });
+loadWorld(params.has("daily") ? today() : params.get("seed")?.slice(0, 24) || newSeed(Math.random, !visited().length || aged(navigator.userAgent) ? "isle" : undefined)).then(() => { $("title").hidden = false; if (params.has("seed")) $("title").querySelector(".sub").textContent = params.has("v") && +params.get("v") !== VERSION ? "This link is from an older version of the game, so the island has changed since." : `Somebody wants to show you ${world.seed}. Go and get lost in it.`; if (params.has("seed") || params.has("daily")) history.replaceState(null, "", location.pathname + (params.has("room") ? `?room=${params.get("room")}` : "")); if (carry_?.do === "join" && carry_.code) ($("code").value = carry_.code), enter("join"); else if (["host", "solo"].includes(carry_?.do)) { const { do: kind, spot } = carry_; enter(kind).then(() => { if (!spot || !link) return; if (kind === "solo") spawnAt(spot); toast(kind === "solo" ? "The game had stopped, so it started again by itself where you were." : "The game had stopped, so it started again by itself, with the same room code.", 5); }); } }).catch((e) => { sorry("The world would not grow", "Something went wrong while making it. Load the page again for another one."); throw e; });
 requestAnimationFrame(frame);
 window.game = { get mine() { return mine; }, get honey() { return honey; }, get body() { return body; }, get world() { return world; }, get room() { return room; }, get link() { return link; }, get others() { return others; }, get snaps() { return snaps; }, get now() { return mineNow; }, get tucked() { return tucked; }, get carry() { return carry; }, get items() { return items; }, get friends() { return friends; }, get helping() { return helping; }, get col() { return col; }, get lessons() { return lessons; }, get rumours() { return rumours; }, get wisp() { return wisp; }, get busy() { return busy; }, get sky() { return sky; }, get fires() { return fires; }, get low() { return low; }, get area() { return near_; }, get emote() { return emote; }, get home() { return home; }, input, stage, look: (y, p) => ((camYaw = y), (camPitch = p), (lastLook = now)), warp: (s) => spawnAt(s), get cam() { return { camYaw, camDist, camPitch, blocked }; } };

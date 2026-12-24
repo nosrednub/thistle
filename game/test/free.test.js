@@ -37,6 +37,23 @@ test("whoever is inside a roof is put on open ground outside, soon", () => {
   }
   assert.ok(n > 3, `${n} tried`);
 });
+test("the Tag ring: ropes stop at its edge, and nobody outside it hangs in the air", () => {
+  const w = world("Redleaf"), ropes = w.ropes.map((q) => ({ q, l: hypot(q.b.x - q.a.x, q.b.z - q.a.z) })).filter((o) => o.l > 25).slice(0, 12); let rides = 0;
+  for (const { q } of ropes) for (const [a, b] of [[q.a, q.b], [q.b, q.a]]) {
+    const ring = { x: a.x, z: a.z, r: 12 }, env = { ...envOf(w), ring }, s = createBody({ x: a.x, y: a.y, z: a.z }), l = hypot(b.x - a.x, b.z - a.z), x = (b.x - a.x) / l, z = (b.z - a.z) / l, k = 5 / l, from = a === q.a ? k : 1 - k;
+    s.mode = "zip"; s.rope = { ...q, u: from, v: 0 }; s.x = a.x + x * 5; s.z = a.z + z * 5; s.y = a.y + (b.y - a.y) * k - 1.5; rides++;
+    for (let i = 0; i < 900; i++) { step(s, { x, z, f: 1, r: 0 }, DT, env); assert.ok(hypot(s.x - ring.x, s.z - ring.z) <= ring.r + 0.01, `${s.mode} left the ring`); }
+  }
+  assert.ok(rides > 5, `${rides} rides`);
+  // Far outside, over open ground and with rock in between: they still fall, land and walk back towards it.
+  for (const t of w.hearths) for (const far of [130, 200]) for (let i = 0; i < 6; i++) {
+    const x = t.x + sin(i), z = t.z + cos(i), a = i * 1.05, ring = { x: x + sin(a) * far, z: z + cos(a) * far, r: 85 }, env = { ...envOf(w), ring }, s = createBody({ x, y: w.height(x, z) + 14, z }), y = s.y; s.mode = "air";
+    for (let j = 0; j < 150; j++) step(s, { x: 0, z: 0, f: 0, r: 0 }, DT, env);
+    assert.ok(s.y < y - 1, `${t.name} ${far} ${i}: ${s.mode} after ${(y - s.y).toFixed(1)} m`); assert.ok(hypot(s.x - x, s.z - z) < 8, "not pulled across the island");
+  }
+  const o = new Watch(), ring = { x: w.hearths[2].x, z: w.hearths[2].z, r: 85 }, at = o.found(createBody({ x: 0, y: -500, z: 0 }), { ...w, hearths: w.hearths, height: () => -50, water: w.water }, { ...envOf(w), ring });
+  assert.ok(hypot(at.x - ring.x, at.z - ring.z) < ring.r, "put inside the ring");
+});
 test("leaning on a wall, standing still or hiding is not being stuck", () => {
   const w = world("Amber"), env = envOf(w); let n = 0;
   for (const t of w.things.filter((q) => q.k.kind === "cottage" || q.k.kind === "boulder").slice(0, 14)) for (let k = 0; k < 4; k++) {
