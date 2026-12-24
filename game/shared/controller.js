@@ -31,6 +31,9 @@ export function fits(col, x, y, z, h, slack = 0.03) {
   return !centers(h).some((c) => col.touches(x, y + c + 0.02, z, R - slack));
 }
 
+// Room to stand up from a crouch: only what is above counts. On a steep bank the ground beside your feet is no roof.
+export function headroom(col, x, y, z) { const low = Math.max(...centers(LOW)); return !centers(STAND).some((c) => c > low + 0.01 && col.touches(x, y + c + 0.02, z, R - 0.06)); }
+
 function clip(s, nx, ny, nz) {
   const d = s.vx * nx + s.vy * ny + s.vz * nz;
   if (d < 0) (s.vx -= d * nx), (s.vy -= d * ny), (s.vz -= d * nz);
@@ -447,7 +450,7 @@ export function step(s, u, dt, env, T = TUNE) {
   if (s.mode === "slide" && ((!crouch && fits(col, s.x, s.y, s.z, STAND)) || speed < 2.6)) s.mode = "ground";
   const low = (crouch && s.mode !== "swim") || s.mode === "slide";
   if (low) s.h = LOW;
-  else if (s.h < STAND && fits(col, s.x, s.y, s.z, STAND)) s.h = STAND;
+  else if (s.h < STAND && headroom(col, s.x, s.y, s.z)) s.h = STAND;
 
   // Jump, or catch what is in front of us instead
   const wantsWall = wish > 0.3 && !low;
@@ -474,7 +477,7 @@ export function step(s, u, dt, env, T = TUNE) {
     if ((s.buffer > 0 || s.push > 0.12) && (tryMantle(s, col, wx, wz) || (face && attach(s, col, wx, wz)))) return void (s.push = 0);
   }
   if (s.buffer > 0 && s.coyote > 0 && s.stun <= 0) {
-    if (s.h === STAND || s.mode === "slide" || fits(col, s.x, s.y, s.z, STAND)) {
+    if (s.h === STAND || s.mode === "slide" || headroom(col, s.x, s.y, s.z)) {
       s.vy = s.mode === "swim" ? T.jump * 0.8 : T.jump;
       s.mode = "air";
       s.buffer = s.coyote = 0;

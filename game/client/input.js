@@ -12,7 +12,7 @@ export const BUTTONS = {
   playstation: ["Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Create", "Options", "L3", "R3", ...DPAD],
   nintendo: ["B", "A", "Y", "X", "L", "R", "ZL", "ZR", "Minus", "Plus", "Left stick press", "Right stick press", ...DPAD],
 };
-const GLASS = { move: "the arrows", look: "a drag anywhere else", jump: "Jump", drop: "Let go", hide: "the middle of the arrows", act: "the button that appears", use: "the button that appears", slip: "Slip away", map: "Map", menu: "Menu", start: "Start", c1: "Frost", c2: "Echo", c3: "Feather" };
+const GLASS = { move: "the arrows", look: "a drag anywhere else", jump: "Jump", drop: "Let go", hide: "Hide", act: "the button that appears", use: "the button that appears", slip: "Slip away", map: "the small map", menu: "Menu, on the map", start: "Start", c1: "Frost", c2: "Echo", c3: "Feather" };
 const read = (k, base) => { try { const had = JSON.parse(localStorage[k] || "{}"); return Object.fromEntries(Object.entries(base).map(([a, v]) => [a, Array.isArray(had[a]) ? had[a] : v])); } catch { return { ...base }; } };
 
 export const brand = (id = "") => (/xbox|045e|xinput/i.test(id) ? "xbox" : /054c|sony|playstation|dualsense|dualshock|wireless controller/i.test(id) ? "playstation" : /057e|nintendo|joy-?con|pro controller/i.test(id) ? "nintendo" : "xbox");
@@ -29,7 +29,7 @@ export class Input {
     this.mx = this.my = 0; this.thumb = null;
     this.sens = +(localStorage.sens || 1); this.shake = localStorage["hs.rumble"] !== "0";
     this.kind = matchMedia("(pointer: coarse)").matches ? "touch" : "keys"; this.brand = "xbox";
-    this.canvas = canvas; this.active = false; this.repeat = 0; this.catching = null; this.pads = localStorage["hs.pads"] !== "stick";
+    this.canvas = canvas; this.active = false; this.repeat = 0; this.catching = null; this.pads = localStorage["hs.pads"] === "pads";
     this.onkind = this.onpad = this.onnav = this.onbutton = this.onkeys = this.ontry = null; this.load();
     addEventListener("keydown", (e) => {
       if (this.catching?.kind === "keys") { e.preventDefault(); e.stopImmediatePropagation(); return this.caught(e.code === "Escape" ? null : e.code); }
@@ -82,7 +82,7 @@ export class Input {
   }
   reset(kind) { delete localStorage[kind === "keys" ? "hs.keys" : "hs.pad"]; this.load(); this.onkeys?.(); }
   namesFor(kind = this.kind, brand = this.brand) {
-    if (kind === "touch") return { ...GLASS, move: this.pads ? GLASS.move : "your left thumb", hide: this.pads ? GLASS.hide : "Hide" };
+    if (kind === "touch") return { ...GLASS, move: this.pads ? GLASS.move : "your left thumb, anywhere on the left" };
     const out = kind === "pad" ? { move: "the left stick", look: "the right stick" } : { look: "the mouse", menu: "Esc" }, b = this.binds[kind];
     for (const a of ACTIONS) if (b[a]?.length) out[a] = kind === "pad" ? BUTTONS[brand][b[a][0]] || `Button ${b[a][0]}` : keyName(b[a][0]);
     if (kind === "keys") out.move = [out.up, out.left, out.down, out.right].join(" "); return out;
@@ -99,19 +99,19 @@ export class Input {
     c.addEventListener("pointerdown", (e) => { if (e.pointerType !== "touch" || !this.active) return; e.preventDefault(); try { c.setPointerCapture(e.pointerId); } catch {} const left = !this.pads && e.clientX < innerWidth * 0.42 && ![...held.values()].some((h) => h.left); held.set(e.pointerId, { left, x: e.clientX, y: e.clientY, t: performance.now(), far: 0 }); if (left) this.thumb = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 }; });
     c.addEventListener("pointermove", (e) => {
       const h = held.get(e.pointerId); if (!h) return; const dx = e.clientX - h.x, dy = e.clientY - h.y;
-      if (h.left) { const l = Math.hypot(dx, dy); if (l > REACH) (h.x = e.clientX - (dx / l) * REACH), (h.y = e.clientY - (dy / l) * REACH); this.thumb = { x: h.x, y: h.y, dx: e.clientX - h.x, dy: e.clientY - h.y }; }
+      if (h.left) { const l = Math.hypot(dx, dy); h.far = Math.max(h.far, l); if (l > REACH) (h.x = e.clientX - (dx / l) * REACH), (h.y = e.clientY - (dy / l) * REACH); this.thumb = { x: h.x, y: h.y, dx: e.clientX - h.x, dy: e.clientY - h.y }; }
       else { h.far += Math.hypot(dx, dy); this.mx += dx * 0.0056 * this.sens; this.my += dy * 0.0046 * this.sens; h.x = e.clientX; h.y = e.clientY; }
     });
     // A quick tap on the world does whatever is within reach
-    const up = (e) => { const h = held.get(e.pointerId); if (h?.left) this.thumb = null; else if (h && e.type === "pointerup" && h.far < 9 && performance.now() - h.t < 260) this.hits.add("tap"); held.delete(e.pointerId); };
+    const up = (e) => { const h = held.get(e.pointerId); if (h?.left) this.thumb = null; if (h && e.type === "pointerup" && h.far < 9 && performance.now() - h.t < 260) (this.hits.add("tap"), (this.tapAt = { x: e.clientX, y: e.clientY })); held.delete(e.pointerId); };
     c.addEventListener("pointerup", up); c.addEventListener("pointercancel", up); this.lift = () => (held.clear(), (this.thumb = null), this.cross?.());
   }
   // Arrows to walk with, as in Minecraft. A thumb can slide from one to the next without lifting,
-  // and the corners go both ways at once. A tap in the middle is the hide button.
+  // and the corners go both ways at once. The middle does nothing, so a thumb can rest there.
   arrows(box) {
     let id = null, on = []; const cells = [...box.children], set = (l) => { for (const k of on) if (!l.includes(k)) this.down.delete(k); for (const k of l) this.down.add(k); on = l; for (const c of cells) c.classList.toggle("on", (c.dataset.go || "").split(" ").every((k) => l.includes(k)) && !!c.dataset.go); box.classList.toggle("going", l.includes("up")); };
     const at = (e) => { const b = box.getBoundingClientRect(), x = ((e.clientX - b.left) / b.width) * 3 - 1.5, y = ((e.clientY - b.top) / b.height) * 3 - 1.5; return Math.max(Math.abs(x), Math.abs(y)) < 0.5 ? null : [y < -0.5 ? "up" : y > 0.5 ? "down" : null, x < -0.5 ? "left" : x > 0.5 ? "right" : null].filter(Boolean); };
-    box.addEventListener("pointerdown", (e) => { e.preventDefault(); if (!this.active || id !== null) return; id = e.pointerId; try { box.setPointerCapture(id); } catch {} const l = at(e); if (!l) this.hits.add("hide"); set(l || []); });
+    box.addEventListener("pointerdown", (e) => { e.preventDefault(); if (!this.active || id !== null) return; id = e.pointerId; try { box.setPointerCapture(id); } catch {} set(at(e) || []); });
     box.addEventListener("pointermove", (e) => { if (e.pointerId !== id) return; const l = at(e); if (l) set(l); });
     const end = (e) => { if (e && e.pointerId !== id) return; id = null; set([]); }; for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) box.addEventListener(t, end); this.cross = () => end();
     box.addEventListener("contextmenu", (e) => e.preventDefault());

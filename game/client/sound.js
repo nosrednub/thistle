@@ -57,14 +57,14 @@ const kit = {
   slick: (d) => tone(d, 1900, 1100, 0.035, 0.09), slide: (d) => hush(d, 1500, 0.16, 0.5, 0.5),
   glide: (d) => hush(d, 480, 0.2, 0.4, 0.6), leaf: (d) => [523, 659, 880].forEach((f, i) => tone(d, f, f, 0.08, 0.22, "sine", i * 0.07)),
   zip: (d) => tone(d, 340, 940, 0.05, 0.7, "sawtooth"), bounce: (d) => tone(d, 130, 430, 0.24, 0.26), splash: (d) => hush(d, 900, 0.36, 0.4, 0.4),
-  acorn: (d) => [0, 0.09, 0.15].forEach((t, i) => (tone(d, 1500 - i * 200, 900, 0.3 - i * 0.09, 0.05, "triangle", t), hush(d, 2400, 0.3 - i * 0.09, 0.04, 1, "bandpass", t))),
+  acorn: (d) => [0, 0.09, 0.15].forEach((t, i) => (tone(d, 1500 - i * 200, 900, 0.2 - i * 0.06, 0.05, "triangle", t), hush(d, 2400, 0.18 - i * 0.055, 0.04, 1, "bandpass", t))),
   lit: (d) => [523, 784, 1047, 1568].forEach((f, i) => tone(d, f, f, 0.2, 0.9, "sine", i * 0.11)),
-  kindle: (d) => hush(d, 2600 + Math.random() * 900, 0.05, 0.09, 2), throw: (d) => hush(d, 900, 0.12, 0.14),
+  kindle: (d) => hush(d, 2600 + Math.random() * 900, 0.022, 0.09, 2), throw: (d) => hush(d, 900, 0.12, 0.14),
   lift: (d) => (hush(d, 420, 0.22, 0.12), tone(d, 150, 220, 0.12, 0.12, "triangle")), set: (d) => (hush(d, 240, 0.4, 0.14), tone(d, 120, 70, 0.24, 0.12)),
   smoke: (d) => hush(d, 500, 0.5, 0.9, 0.4), no: (d) => tone(d, 220, 170, 0.1, 0.14, "triangle"),
   miss: (d) => hush(d, 1100, 0.1, 0.12), found: (d) => [440, 554, 659, 880].forEach((f, i) => tone(d, f, f, 0.16, 0.3, "triangle", i * 0.09)),
   release: (d) => [392, 392, 587].forEach((f, i) => tone(d, f, f, 0.16, i === 2 ? 0.6 : 0.14, "triangle", i * 0.18)),
-  birds: (d) => { for (let i = 0; i < 26; i++) { const t = i * 0.05 + Math.random() * 0.1; hush(d, 900 + Math.random() * 900, 0.34 * (1 - i / 34), 0.05, 0.7, "bandpass", t); if (i % 3 === 0) tone(d, 2300 + Math.random() * 900, 1500, 0.09, 0.09, "triangle", t); } },
+  birds: (d) => { for (let i = 0; i < 26; i++) { const t = i * 0.05 + Math.random() * 0.1; hush(d, 900 + Math.random() * 900, 0.15 * (1 - i / 34), 0.05, 0.7, "bandpass", t); if (i % 3 === 0) tone(d, 2300 + Math.random() * 900, 1500, 0.04, 0.09, "triangle", t); } },
   charm: (d) => [659, 988, 1319].forEach((f, i) => tone(d, f, f * 1.01, 0.12, 0.5, "sine", i * 0.08)), slip: (d) => (hush(d, 700, 0.3, 1.1, 0.4), tone(d, 880, 330, 0.08, 0.9)),
   updraft: (d) => hush(d, 420, 0.3, 0.9, 0.5), rope: (d) => hush(d, 1500 + Math.random() * 500, 0.08, 0.06, 1.2), tagged: (d) => [523, 392].forEach((f, i) => tone(d, f, f, 0.2, 0.22, "square", i * 0.1)), page: (d) => hush(d, 2600, 0.12, 0.14, 0.5),
   warmer: (d, k) => tone(d, 260 + 90 * k, 340 + 130 * k, 0.12, 0.35), colder: (d, k) => tone(d, 300 + 60 * k, 200 + 40 * k, 0.07, 0.35),
@@ -75,18 +75,18 @@ const kit = {
   rustle: (d) => hush(d, 3200 + Math.random() * 1400, 0.09, 0.16, 0.5),
   tick: (d) => tone(d, 880, 880, 0.07, 0.06), sense: (d) => tone(d, 220, 440, 0.14, 0.5),
 };
-// The place itself: wind that rises with height, water when it is near, and small voices.
-let air, sea, nextVoice = 0;
-export function ambience(now, { high = 0, wet = 0, speed = 0, night = false, bare = false, at }) {
+// The place itself is quiet. Air is heard only when you rush through it, and water only close by.
+// Nothing sings or taps on a loop: any voice you hear belongs to something that is really there.
+let air, sea;
+export function ambience({ wet = 0, speed = 0 }) {
   if (ctx?.state !== "running") return;
   if (!air) {
     const loop = (type, f, q) => { const s = ctx.createBufferSource(), b = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = noise; s.loop = true; b.type = type; b.frequency.value = f; b.Q.value = q; g.gain.value = 0; s.connect(b).connect(g).connect(out); s.start(); return { b, g }; };
-    air = loop("bandpass", 320, 0.6); sea = loop("lowpass", 620, 0.3);
+    air = loop("bandpass", 320, 0.6); sea = loop("lowpass", 520, 0.3);
   }
-  const t = ctx.currentTime, gust = 0.6 + 0.4 * Math.sin(now * 0.37) * Math.sin(now * 0.13);
-  air.g.gain.setTargetAtTime((0.02 + 0.05 * Math.min(1, high / 120) + 0.09 * Math.min(1, speed / 16)) * gust, t, 0.5); air.b.frequency.setTargetAtTime(260 + 260 * gust + speed * 22, t, 0.5);
-  sea.g.gain.setTargetAtTime(wet * 0.07 * (0.7 + 0.3 * Math.sin(now * 0.8)), t, 0.4);
-  if (now > nextVoice && !bare) { nextVoice = now + 2 + Math.random() * 6; const a = Math.random() * 6.28; play(night ? "cricket" : "chirp", { x: at.x + Math.cos(a) * 14, y: at.y + 5, z: at.z + Math.sin(a) * 14 }, 0.5, 40); }
+  const t = ctx.currentTime, rush = Math.min(1, Math.max(0, speed - 9) / 14);
+  air.g.gain.setTargetAtTime(0.045 * rush, t, 0.4); air.b.frequency.setTargetAtTime(280 + rush * 260, t, 0.5);
+  sea.g.gain.setTargetAtTime(Math.min(1, wet) * 0.016, t, 0.8);
 }
 export function play(name, at = null, k = 0.5, far) {
   if (ctx?.state === "running" && kit[name]) kit[name](to(at, far), k);

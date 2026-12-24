@@ -29,7 +29,7 @@ export const page = () => `<h2>What you see</h2><dl class="signs">
   <dt>${bars}</dt><dd><b>How warm your wisp is</b>Under the clock while you seek. More bars mean somebody hiding is closer.</dd>
   <dt><span style="color:#ffc58f">▲</span></dt><dd><b>The way to the search area</b>The nearest circle, and how far it is to its edge.</dd>
   <dt><span class="bars one"><i style="background:#b6e35c"></i></span></dt><dd><b>Your strength</b>Climbing and gliding use it up. It comes back on firm ground. When it turns red you are worn out, and need a rest first.</dd>
-  <dt><b>Fern · 4</b></dt><dd><b>Points</b>A seeker earns 2 for each find. A hider earns 3 for lasting the whole round.</dd></dl>
+  <dt><b>Fern · 4</b></dt><dd><b>Points</b>A seeker earns 2 for each find. A hider earns 3 for never being found, or 1 for being the last one found.</dd></dl>
   <h2>On the map</h2><dl class="signs">${Object.keys(MARKS).filter((k) => k !== "mine").map(row).join("")}</dl>`;
 
 const CHARM = {
@@ -39,6 +39,8 @@ const CHARM = {
 };
 // Said once each, on this device, the first time they matter. s is what is on screen now.
 const FIRST = [
+  ["glass", (s) => s.touch === "pads", "Drag anywhere away from the arrows to look. Tap the small map to open it. The menu is there too."],
+  ["glass", (s) => s.touch === "stick", "Touch the left side anywhere to walk, and drag the right side to look. Tap the small map to open it. The menu is there too."],
   ["area", (s) => s.seeking && s.area, "The orange circles on your map are search areas. Somebody is hiding inside each one, and they shrink as time passes. The arrow leads to the nearest."],
   ["warm", (s) => s.seeking && s.warm, "The bars under the clock show how warm your wisp is. More bars mean somebody hiding is closer."],
   ["den", (s) => s.hiding && s.den, "This is your den, the green circle on your map. If you leave it, birds fly up and give you away. You may slip away once a round."],

@@ -20,17 +20,18 @@ The game notices whether you are using a keyboard, a gamepad or a touch screen, 
 
 | What | Keyboard and mouse | Gamepad (Xbox names) | Touch |
 | --- | --- | --- | --- |
-| Move. Walk into a wall to climb it, and into a rope to take hold | W A S D | Left stick | Arrows, or a stick |
-| Look | Mouse | Right stick | Drag anywhere else |
+| Move. Walk into a wall to climb it, and into a rope to take hold | W A S D | Left stick | Left thumb, anywhere on the left |
+| Look | Mouse | Right stick | Drag on the right |
 | Jump, and again in the air to open the leaf. Hold while hidden to peek | Space | A | Jump, Leaf |
 | Close the leaf, let go of a rope or wall. Run at once on the ground | Shift | LT, RB or left stick press | Let go |
-| Crouch and hide. Walk to crawl | C | B | Middle of the arrows |
-| Pick up, open, take the oars, sit by a fire | E | X | The button says which |
-| Throw, ask the wisp, lunge, wave | Click or F | RT or Y | The button says which |
+| Crouch and hide. Walk to crawl | C | B | Hide |
+| Pick up, take the oars, sit by a fire, shut a door | E | X | Tap the thing, or the label over it |
+| Hide under what you carry | C or E | B or X | Tap the label |
+| Set it down, throw, ask the wisp, lunge, wave | Click or F | RT or Y | Tap the label or button |
 | Slip away, once a round | Q | LB | Slip away |
 | Charms | 1 2 3 | D-pad down, left, right | Tap one |
-| Map | M or Tab | View | Map |
-| Menu | Esc | Menu | Menu |
+| Map | M or Tab | View | Tap the small map |
+| Menu | Esc | Menu | On the map |
 | Start a round, for the host | Enter | D-pad up | Start |
 
 Press something twice with no effect and the game says why, and points at the nearest thing that would work. New marks on the screen and the map are explained the first time they appear, the map has a key beside it, and How to play lists them all.
@@ -78,8 +79,8 @@ There are up to nine campfires. Sit at one for a moment and you tire half as fas
 
 ## Hide and Seek
 
-- **Hiders** get two minutes to travel. Where they are when the seekers set out becomes their den. Leaving it by more than 12 metres puts up birds that everyone can see. Once a round they can slip away: a minute to find a new den with no trace. Outlasting the clock wins.
-- **Seekers** have ten minutes. Their wisp warms and cools with distance, in six steps from 420 metres. Each hider has a search area, an orange circle on the map with a ring of light on the ground, which shrinks over time. An arrow leads to the nearest, and seekers can ask the wisp which way to go. The host chooses how much of this help seekers get. Whoever is found joins the search. Whoever joins late seeks.
+- **Hiders** get two minutes to travel. Where they are when the seekers set out becomes their den. Leaving it by more than 12 metres puts up birds that everyone can see. Once a round they can slip away: a minute to find a new den with no trace. There is no time limit unless the host sets one. Whoever is still hidden when the round ends wins.
+- **Seekers** look for as long as it takes. Their wisp warms and cools with distance, in six steps from 420 metres. Each hider has a search area, an orange circle on the map with a ring of light on the ground, which shrinks over time. An arrow leads to the nearest, and seekers can ask the wisp which way to go. The host chooses how much of this help seekers get. Whoever is found joins the search. Whoever joins late seeks.
 - **Charms** glow in hard-to-reach places. For a hider, Frost stops every wisp feeling them for 75 seconds, Echo lays a false trail and Feather gives one more slip away. For a seeker the same charms are Ember (shrinks the search area), Owl (points the way) and Gust (throws you into the sky).
 
 In leaves or long grass a curled-up hider is all but invisible until somebody nearly treads on them. A thrown acorn sounds like somebody moving. Afterwards a map replays the round, and playing earns hats, kept in your browser.

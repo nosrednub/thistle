@@ -186,3 +186,8 @@ test("the wisp points to the search area from outside it, and leans towards a hi
   t.run(21); t.put(p, { ...flat(0), x: h.s.x + 20, y: h.s.y + 0.1 }); t.clear(); t.room.receive("p0", { type: "ask" }); e = t.of("p0", "event", "asked")[0]; assert.ok(e.inside && e.way[0] < -0.85); t.clear(); t.room.receive("p1", { type: "ask" }); assert.equal(t.of("p1", "event", "asked").length, 0, "hiders have no use for it");
   t.run(21); h.frost = t.room.time + 9; t.put(p, { ...flat(0), x: h.s.x + 20, y: h.s.y + 0.1 }); t.clear(); t.room.receive("p0", { type: "ask" }); assert.equal(t.of("p0", "event", "asked")[0].way, null, "not under frost");
 });
+
+test("with no time limit, ending the round lets whoever is still hidden win", () => {
+  const t = table(3); quick(t, { seek: 0 }); t.run(1500 * 1); assert.equal(t.room.phase, "seek"); assert.equal(t.room.ends, Infinity);
+  t.room.receive("p0", { type: "stop" }); assert.equal(t.room.phase, "results"); assert.ok(t.room.list("hider").every((p) => p.score === 3)); assert.ok(t.room.list("hider").length > 0);
+});

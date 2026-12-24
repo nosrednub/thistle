@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { createBody, step, fits, DT } from "../shared/controller.js";
+import { createBody, step, headroom, DT } from "../shared/controller.js";
 import { growWorld, newSeed, fingerprint, VERSION } from "../shared/world.js";
 import { tune, who, STATS } from "../shared/cast.js";
 import { DEN, ARM_RANGE, CHARMS, MODES, CLUES } from "../shared/room.js";
@@ -345,7 +345,7 @@ function refresh() {
   if (!room) return;
   const host = room.host === myId, idle = idleHost(), s = room.settings, humans = people();
   $("where").textContent = s.seed;
-  $("hostbox").style.display = idle ? "grid" : "none"; $("waiting").hidden = idle; $("waiting").textContent = ["lobby", "results"].includes(room.phase) ? `The host starts the round. Explore while you wait. Everyone meets at ${home?.name || "the campfire"}.` : room.phase === "stars" ? "Touch a star to take it. They are marked on your map, and each has a beam of light above it." : room.settings.mode === "sardines" && humans > 2 ? (role() === "hider" ? "Stay hidden while the others look for you." : "Find whoever is hiding, then hide there with them.") : room.phase === "load" ? "Growing the next island." : s.mode === "tag" ? "Tag is under way. Stay inside the ring, and spend as little time as you can being it." : role() === "hider" ? "You are hiding. Where you are when the seekers set out becomes your den. Outlast the clock to win." : `You are seeking, with ${room.players.filter((p) => p.role === "hider").length} still hidden. Follow your wisp, and search the orange circles on your map.`; $("end").hidden = !host || idle || room.phase === "load";
+  $("hostbox").style.display = idle ? "grid" : "none"; $("waiting").hidden = idle; $("waiting").textContent = ["lobby", "results"].includes(room.phase) ? `The host starts the round. Explore while you wait. Everyone meets at ${home?.name || "the campfire"}.` : room.phase === "stars" ? "Touch a star to take it. They are marked on your map, and each has a beam of light above it." : room.settings.mode === "sardines" && humans > 2 ? (role() === "hider" ? "Stay hidden while the others look for you." : "Find whoever is hiding, then hide there with them.") : room.phase === "load" ? "Growing the next island." : s.mode === "tag" ? "Tag is under way. Stay inside the ring, and spend as little time as you can being it." : role() === "hider" ? "You are hiding. Where you are when the seekers set out becomes your den. " + (room.settings.seek ? "Outlast the clock to win." : "There is no time limit: stay hidden until the others give up, and you win.") : `You are seeking, with ${room.players.filter((p) => p.role === "hider").length} still hidden. Follow your wisp, and search the orange circles on your map.`; $("end").hidden = !host || idle || room.phase === "load";
   for (const k in MODES) (pressed($("m" + k), s.mode === k), ($("m" + k).disabled = humans < MODES[k])); $("hidebox").hidden = !["hide", "sardines"].includes(s.mode); $("ttag").hidden = s.mode !== "tag";
   $("start").textContent = s.mode === "stars" ? "Bring down the stars" : humans < 2 ? "Hide three critters near me" : room.phase === "results" ? "Another round from here" : "Start a round here";
   $("even").checked = !!s.even; $("hidet").value = s.hide; $("seekt").value = s.seek; $("tagt").value = s.tag; $("clues").value = s.clues; $("after").hidden = room.phase !== "results";
@@ -371,14 +371,17 @@ function hud(dt) {
   const keys = [], act = actionNow(p), use = useNow(p), hide = hideNow(p), m = body.mode;
   if (hide.say && !(["seeker", "hunter"].includes(p.role) && !low && !tucked && playing())) keys.push(["hide", hide.say]);
   if (["zip", "climb", "glide"].includes(m) && !tucked) keys.push(["drop", m === "glide" ? "Close the leaf" : "Let go"]);
-  if (act) keys.push(["act", act.say]);
-  if (use) keys.push(["use", use.say]);
+  if (act && (act.say !== hide.say || !keys.some(([k]) => k === "hide"))) keys.push(["act", act.say]);
+  if (use && use.say !== act?.say) keys.push(["use", use.say]);
   if (p.role === "hider" && room.phase === "seek" && mineNow.slips > 0 && !(mineNow.slip > now)) keys.push(["slip", "Slip away"]);
   if (tucked) keys.push(["jump", "Hold to peek"]); else if (m === "air" && !body.tired) keys.push(["jump", "Open the leaf"]); else if (m === "climb") keys.push(["jump", "Leap"]); else if (m === "zip") keys.push(["jump", "Jump off"]);
   if (room.phase === "results") keys.push(["menu", "See how it went"]);
   if (!lessons) keys.push(["map", idle() ? "Map and travel" : "Map"]);
   if (idleHost() || lessons) keys.push(["start", lessons ? "Skip this one" : room.phase === "results" ? "Another round" : "Start a round"]);
-  const k = JSON.stringify([keys, names, input.kind, input.pads]); if (k !== hudKey) (hudKey = k), prompts(keys, names);
+  // What you can do with a thing is written over the thing itself, and the rest along the bottom.
+  const held = carry && carry !== "boat", over = held ? ["hide", "act", "use"] : act?.at ? ["act"] : [], on = keys.filter(([a]) => over.includes(a)), rest = keys.filter((q) => !on.includes(q));
+  tagAt = !on.length || menuOpen || mapOpen ? null : held ? { x: body.x, y: body.y + (tucked ? 1.5 : 2.7), z: body.z, own: true } : act.at;
+  const k = JSON.stringify([keys, on.length, names, input.kind, input.pads]); if (k !== hudKey) (hudKey = k), prompts(rest, names), tags(on, names);
   const some = ["hide", "seek"].includes(room.phase) && !(p.role === "seeker" && room.phase === "hide"), ck = some ? JSON.stringify([mineNow.charms, p.role, names.c1]) : "";
   if (ck !== charmKey) { charmKey = ck; $("charms").replaceChildren(...(some ? Object.entries(CHARMS).filter(([c]) => mineNow.charms[c]).map(([c, names]) => { const d = el("div"); const n = "c" + (1 + Object.keys(CHARMS).indexOf(c)); input.button(d, n); d.innerHTML = `<kbd>${input.kind === "touch" ? "Tap" : input.names[n].replace("D-pad ", "")}</kbd><b>${names[p.role === "seeker" ? 1 : 0]} <em>${mineNow.charms[c] > 1 ? "×" + mineNow.charms[c] : ""}</em></b>`; d.firstChild.style.background = "#" + CHARM[c].toString(16).padStart(6, "0"); return d; }) : [])); }
   // Say where we are, when that changes
@@ -386,7 +389,7 @@ function hud(dt) {
   if (name !== here && (hereT += dt) > 0.8) { here = name; hereT = 0; $("place").textContent = name; }
   // The first time something new shows up, say what it is. One at a time, and never over another message.
   if (now > hushT && !hintOff && !toastOff && !mapOpen && !menuOpen && room.phase !== "load") {
-    const say = first({ seeking: seek, hiding: p.role === "hider" && room.phase === "seek", area: rumours.length, warm: wisp.ever && wisp.heat > 0, den: mineNow.den, birds: birds.length, tired: body.tired, strength: tucked ? 1 : body.stamina, tag: room.phase === "tag" && room.ring, charms: mineNow.charms });
+    const say = first({ touch: input.kind === "touch" && !lessons && (input.pads ? "pads" : "stick"), seeking: seek, hiding: p.role === "hider" && room.phase === "seek", area: rumours.length, warm: wisp.ever && wisp.heat > 0, den: mineNow.den, birds: birds.length, tired: body.tired, strength: tucked ? 1 : body.stamina, tag: room.phase === "tag" && room.ring, charms: mineNow.charms });
     if (say) hint(say, null, 9), (hushT = now + 13);
   }
   if (toastOff && now > toastOff) ($("toast").style.opacity = 0), (toastOff = 0);
@@ -399,12 +402,24 @@ function guide(seek) {
   const a = Math.atan2(near_.x - body.x, near_.z - body.z), inside = !near_.away; $("area").firstChild.hidden = inside; $("area").firstChild.style.transform = `rotate(${-wrap(a - camYaw)}rad)`;
   $("area").lastChild.textContent = `${inside ? (near_.r < 40 ? "Very close now. Look inside, under and on top of things" : "Inside the search area. Somebody is hiding in this ring") : `Search area ${Math.round(near_.away)} m away`}${shrank > now ? ". It just got smaller" : ""}`;
 }
+let tagAt = null, tagX = -99, tagY = -99; const TAG = new THREE.Vector3();
+function tags(on, names) { for (const a of ["act", "hide", "use"]) { const e = $("g" + a), q = on.find(([k]) => k === a); e.hidden = !q; if (q) e.innerHTML = `${input.kind === "touch" ? "" : `<kbd>${names[a]}</kbd>`}${q[1]}`; } }
+// Where a place in the world is on the page, or nothing if it is behind you
+function onPage(at) { TAG.set(at.x, at.y, at.z).project(stage.cam); return TAG.z > 1 || Math.abs(TAG.x) > 1.15 || Math.abs(TAG.y) > 1.3 ? null : { x: (TAG.x * 0.5 + 0.5) * innerWidth, y: (0.5 - TAG.y * 0.5) * innerHeight }; }
+function placeTags() {
+  // Behind you, it is said over your own head instead, so nothing you can do is ever out of reach.
+  const q = tagAt && (onPage(tagAt) || onPage({ x: body.x, y: body.y + 1.9, z: body.z })), e = $("tags"); e.style.visibility = q ? "visible" : "hidden"; if (!q) return;
+  const w = e.offsetWidth / 2 + 10, h = e.offsetHeight, x = Math.round(clamp(q.x, w, innerWidth - w) - w + 10), y = Math.round(clamp(q.y - h, 70, innerHeight - h - 130));
+  if (Math.abs(x - tagX) < 3 && Math.abs(y - tagY) < 3) return; tagX = x; tagY = y; e.style.transform = `translate(${x}px, ${y}px)`; // still enough to read and to touch
+}
+// Did a tap land on the thing, or near enough for a finger? Anywhere from its foot to its label counts.
+function tappedOn(at) { const t = input.tapAt, a = at && onPage(at), b = at && onPage({ ...at, y: at.y - 1.3 }); if (!t || !a) return false; const c = b || a, ex = c.x - a.x, ey = c.y - a.y, u = clamp(((t.x - a.x) * ex + (t.y - a.y) * ey) / (ex * ex + ey * ey || 1), 0, 1); return hypot(t.x - a.x - ex * u, t.y - a.y - ey * u) < Math.max(56, hypot(ex, ey) * 0.6); }
 // On glass the two that change are big round buttons; elsewhere they are a line of words.
 function prompts(keys, names) {
   const glass = input.kind === "touch", find = (k) => keys.find(([a]) => a === k)?.[1] || "";
   for (const k of ["act", "use", "slip", "drop", "hide"]) { const b = $("t" + k), t = find(k); b.hidden = !t; b.textContent = t.replace(/ \((\d+)\)/, " $1"); }
-  $("thide").hidden ||= input.pads || !!find("drop"); $("padmid").textContent = { "Stand up": "Up", "Climb on": "Up" }[find("hide")] || "Hide";
-  $("tjump").textContent = { "Hold to peek": "Peek", "Open the leaf": "Leaf" }[find("jump")] || find("jump") || "Jump"; $("tmenu").textContent = find("menu") ? "Results" : "Menu"; $("tstart").hidden = !find("start"); $("tstart").textContent = find("start");
+  $("thide").textContent = { "Stand up": "Stand", "Climb on": "Climb", "Hide under it": "Hide under", "Duck under the lily pads": "Duck under" }[find("hide")] || find("hide");
+  $("tjump").textContent = { "Hold to peek": "Peek", "Open the leaf": "Leaf" }[find("jump")] || find("jump") || "Jump"; $("tmenu").hidden = !find("menu"); $("tmenu").textContent = find("menu"); $("tstart").hidden = !find("start"); $("tstart").textContent = find("start");
   $("keys").innerHTML = glass ? "" : keys.map(([a, b]) => `<span><kbd>${names[a]}</kbd>${b}</span>`).join("");
 }
 // ---- Campfires: somewhere to meet, to rest, and to set out from ----------------------------------------
@@ -414,7 +429,7 @@ function hearths(dt) {
   warmT = near && hypot(body.vx, body.vz) < 0.6 ? warmT + dt : 0;
   if (near) body.stamina = Math.min(1, body.stamina + dt * 0.8);
   if (warmT > 2.5) { if (rested < now + 60) toast("Warm and rested. For two minutes you tire half as fast.", 3.5), sound.play("lit"); rested = now + 120; }
-  if (q && now > (hearths.t || 0)) { hearths.t = now + 0.14; stage.puff({ x: q.x + (Math.random() - 0.5) * 0.3, y: q.y, z: q.z + (Math.random() - 0.5) * 0.3 }, 1, { color: 0xffa044, up: 2.2, out: 0.25, size: 0.07, y: 0.9, life: 1.1, fall: -0.4, fade: 0.9 }); if (Math.random() < 0.4) sound.play("kindle", q, 1, 20); }
+  if (q && now > (hearths.t || 0)) { hearths.t = now + 0.14; stage.puff({ x: q.x + (Math.random() - 0.5) * 0.3, y: q.y, z: q.z + (Math.random() - 0.5) * 0.3 }, 1, { color: 0xffa044, up: 2.2, out: 0.25, size: 0.07, y: 0.9, life: 1.1, fall: -0.4, fade: 0.9 }); if (Math.random() < 0.025) sound.play("kindle", q, 1, 14); }
 }
 // ---- The map ----------------------------------------------------------------------------------------
 let chartTo = null;
@@ -472,7 +487,7 @@ function simulate(dt) {
   }
   if (jump) input.hits.add("jump"); // a press that lands between fixed steps must not be lost
   if (let_go) input.hits.add("drop"); if (dive) diveT = 1;
-  if (leapt && !jump) { if (from === "glide") no("jump", "The leaf is already open. {drop} closes it."); else if (from === "air" && body.tired) no("jump", "Too tired to open the leaf. Land and rest until the bar fills."); else if (from === "ground" && body.mode === "ground" && !fits(col, body.x, body.y, body.z, 1.25)) no("jump", "No room to jump here. Crawl out first."); }
+  if (leapt && !jump) { if (from === "glide") no("jump", "The leaf is already open. {drop} closes it."); else if (from === "air" && body.tired) no("jump", "Too tired to open the leaf. Land and rest until the bar fills."); else if (from === "ground" && body.mode === "ground" && !headroom(col, body.x, body.y, body.z)) no("jump", "No room to jump here. Crawl out first."); }
   if (dropped && !let_go && from === "ground" && !f && !r) no("drop", "There is nothing to let go of. {drop} lets go of ropes and walls and closes the leaf. Hold it while walking to run at once.");
   for (const e of new Set(heard)) {
     if (e === "land") (body.impact > 13 && input.rumble(clamp(body.impact / 40, 0, 0.8), 0.2, 130), dip = clamp(body.impact * 0.014, 0, 0.3)), sound.play("land", null, clamp(body.impact / 22, 0.1, 1)), stage.puff(body, Math.round(clamp(body.impact, 3, 16)), { size: 0.26 + body.impact * 0.012 });
@@ -489,24 +504,27 @@ const mayHide = (p) => p && ["lobby", "results", "hide", "seek"].includes(room.p
 // Down low, and up again. Everybody can crouch. Those who may hide are hidden once they keep still.
 function hideNow(p) {
   const m = body.mode;
-  if (tucked || low) return fits(col, body.x, body.y, body.z, 1.25) || m === "climb" || carry ? { say: m === "climb" ? "Climb on" : carry ? "Come out" : "Stand up", up: true } : { no: "The roof is too low to stand up here. Crawl out first.", say: "" };
+  if (tucked || (low && !carry)) return headroom(col, body.x, body.y, body.z) || m === "climb" || carry ? { say: m === "climb" ? "Climb on" : carry ? "Come out" : "Stand up", up: true } : { no: "The roof is too low to stand up here. Crawl out first.", say: "" };
   if (carry === "boat") return { no: "There is nowhere to hide in a boat. Step out first with {act}." };
-  if (carry) return !shelter(carry) ? { no: `You cannot hide under a ${carry}. Put it down with {act} first.` } : !mayHide(p) ? { no: "Only hiders can hide under things. Put it down with {act}." } : m !== "ground" ? { no: "Stand on firm ground first." } : { say: "Hide under it", send: { type: "tuck" } };
+  if (carry) return !shelter(carry) ? { no: `You cannot hide under a ${carry}. Put it down with {use} first.` } : !mayHide(p) ? { no: "Only hiders can hide under things. Put it down with {use}." } : m !== "ground" ? { no: "Stand on firm ground first." } : { say: "Hide under it", send: { type: "tuck" } };
   if (m === "swim") return mayHide(p) && world.lilies.some((q) => hypot(q.x - body.x, q.z - body.z) < q.r) && world.water(body.x, body.z) - world.height(body.x, body.z) > 1.1 ? { say: "Duck under the lily pads", send: { type: "tuck" } } : { no: mayHide(p) ? "You can only hide in water under lily pads." : "You cannot crouch while swimming.", at: closest(world.lilies, 60) };
   if (m === "climb") return mayHide(p) ? { say: "Cling here", send: { type: "tuck" } } : { no: "You cannot crouch on a wall. {drop} lets go." };
   if (m !== "ground" && m !== "slide") return { no: m === "zip" ? "You cannot hide on a rope. {drop} lets go." : "Land first." };
   return { say: !mayHide(p) ? "Crouch" : leafy() ? "Hide in here" : "Hide", low: true };
 }
+const putDown = () => ({ say: carry === "ladder" && leaning(world.col, body) ? "Lean it here" : "Set it down", send: { type: "drop" } }), OVER = { ladder: 0.5, boat: 1.1 };
 // Whatever is within reach: something to pick up or put down, a door, a fire to sit by.
 function actionNow(p) {
-  if (!p || !["lobby", "results", "hide", "seek"].includes(room.phase) || p.role === "found" || waitingFor(p) || tucked) return null;
-  const firm = body.mode === "ground";
+  if (!p || !["lobby", "results", "hide", "seek"].includes(room.phase) || p.role === "found" || waitingFor(p)) return null;
+  const firm = body.mode === "ground", hide = hideNow(p);
+  if (tucked) return hide.up ? { say: hide.say, up: true } : null;
   if (carry === "boat") return { say: "Step out", send: { type: "drop" } };
-  if (carry) return firm ? { say: carry === "ladder" && leaning(world.col, body) ? "Lean it here" : "Put it down", send: { type: "drop" } } : null;
+  if (carry) return hide.send ? { say: hide.say, send: hide.send } : firm ? putDown() : null; // under it if you may, or else down
   const q = firm ? within(body, items.values()) : body.mode === "swim" ? within(body, items.values(), "boat") : null;
-  if (q) return { say: q.kind === "boat" ? "Take the oars" : q.kind === "ladder" ? "Take the ladder" : `Pick up the ${q.kind}`, send: { type: "lift" } };
-  if (firm && idle() && world.hearths.some((h) => hypot(h.x - body.x, h.z - body.z) < 5 && Math.abs(h.y - body.y) < 2)) return emote === 1 ? null : { say: "Sit by the fire", emote: 1 };
-  const door = firm && shutting(body, items.values()); return door ? { say: "Shut the door", send: { type: "door", id: door.id, shut: true } } : null;
+  if (q) return { say: q.kind === "boat" ? "Take the oars" : q.kind === "ladder" ? "Take the ladder" : `Pick up the ${q.kind}`, send: { type: "lift" }, at: { x: q.x, y: q.y + (OVER[q.kind] ?? 1.2), z: q.z } };
+  const fire = firm && idle() && world.hearths.find((h) => hypot(h.x - body.x, h.z - body.z) < 5 && Math.abs(h.y - body.y) < 2); if (fire) return emote === 1 ? null : { say: "Sit by the fire", emote: 1, at: { x: fire.x, y: fire.y + 1.6, z: fire.z } };
+  if (body.mode === "swim" && hide.send) return { say: hide.say, send: hide.send };
+  const door = firm && shutting(body, items.values()); return door ? { say: "Shut the door", send: { type: "door", id: door.id, shut: true }, at: { x: door.x, y: door.y + 1.9, z: door.z } } : null;
 }
 function whyAct(p) {
   if (tucked) return ["You are hiding. {hide} stands you up first."];
@@ -517,6 +535,7 @@ function whyAct(p) {
   const swim = body.mode === "swim"; if (!swim && body.mode !== "ground") return ["You need your feet on the ground for that."];
   const q = closest([...items.values()].filter((q) => lifted(q.kind) && !q.gone && q.by == null && (!swim || q.kind === "boat"))); return q ? [`Nothing within reach. The nearest thing is a ${q.kind}, ${whereIs(q)}.`, q] : [swim ? "Nothing within reach. From the water you can climb into a boat." : "Nothing within reach. Look for crates, barrels, baskets, ladders, boats and open doors."];
 }
+function getUp() { if (tucked) act_({ type: "untuck" }); tucked = low = free = false; }
 const leafy = () => (body.y - world.height(body.x, body.z) < 0.4 && world.grassAt(body.x, body.z) > 0.75) || world.bushes.some((q) => Math.abs(q.x - body.x) < 2 && hypot(q.x - body.x, q.y - body.y, q.z - body.z) < q.r + 0.1);
 // The other one lets go: of what you carry, of an acorn, or of caution.
 function useNow(p) {
@@ -525,13 +544,13 @@ function useNow(p) {
   if (idle() && !carry && !tucked && body.mode === "ground") return emote === 2 ? { say: "Dance", emote: 3 } : { say: "Wave", emote: 2 };
   if (!["lobby", "results", "hide", "seek"].includes(room.phase) || p.role === "found" || (p.role === "seeker" && room.phase === "hide") || under()) return null;
   if (carry === "boat") return null;
-  if (carry) return null;
+  if (carry) return body.mode === "ground" ? putDown() : null;
   if (p.role === "seeker") return room.phase === "seek" && !(mineNow.ask > now) ? { say: "Ask your wisp", send: { type: "ask" } } : null;
   return p.role === "hider" && mineNow.acorns > 0 ? { say: `Throw an acorn (${mineNow.acorns})`, send: { type: "throw", yaw: camYaw, pitch: 0.38 - camPitch } } : null;
 }
 function whyUse(p) {
   if (tucked && carry) return "Come out first with {hide}.";
-  if (carry) return "Your paws are full. {act} puts it down.";
+  if (carry) return "Stand on firm ground to set it down.";
   if (waitingFor(p)) return "Wait until the hiders have hidden.";
   if (p.role === "seeker" && mineNow.ask > now) return `Your wisp needs a rest. Ask again in ${Math.ceil(mineNow.ask - now)} seconds.`;
   if (p.role === "hider" && !mineNow.acorns) return "You have no acorns left to throw this round.";
@@ -548,12 +567,12 @@ function actions() {
   if (input.hit("start")) { if (lessons) return lessons.skip(); if (idleHost()) return acting(), link.send({ type: "start" }); no("start", room.host !== myId ? "Only the host can start a round." : "A round is under way. You can end it from the menu, with {menu}."); }
   if (input.hit("slip")) { if (p.role === "hider" && room.phase === "seek" && mineNow.slips > 0 && !(mineNow.slip > now)) (tucked && !carry && link.send({ type: "untuck" }), (low = false), link.send({ type: "slip" }), toast("Slip away! Nobody can feel you for a minute. Find a new den.", 4.5), sound.play("slip")); else no("slip", whySlip(p)); }
   Object.keys(CHARMS).forEach((k, i) => { if (!input.hit("c" + (i + 1))) return; const name = CHARMS[k][p.role === "seeker" ? 1 : 0]; if (mineNow.charms[k] && room.phase === "seek") link.send({ type: "charm", kind: k }); else no("c" + i, mineNow.charms[k] ? `${name} works once the seekers have set out.` : ["hide", "seek"].includes(room.phase) ? `You have no ${name}. Charms glow in places that are hard to reach.` : `${name} is a charm for hide and seek. You find them during a round.`); });
-  if (input.hit("hide")) { const h = hideNow(p); if (h.no) no("hide", h.no, h.at); else if (h.up) { if (tucked) act_({ type: "untuck" }); tucked = low = free = false; } else if (h.send) act_(h.send); else (low = true), (diveT = 1), (emote = 0), sound.play("crouch"); }
-  const tap = input.hit("tap") && actionNow(p), pressed_ = input.hit("act"), act = (pressed_ && actionNow(p)) || tap, used_ = input.hit("use"), use = used_ && useNow(p);
+  if (input.hit("hide")) { const h = hideNow(p); if (h.no) no("hide", h.no, h.at); else if (h.up) getUp(); else if (h.send) act_(h.send); else (low = true), (diveT = 1), (emote = 0), sound.play("crouch"); }
+  const near = input.hit("tap") && actionNow(p), tap = near && tappedOn(near.at) && near, pressed_ = input.hit("act"), act = (pressed_ && actionNow(p)) || tap, used_ = input.hit("use"), use = used_ && useNow(p);
   if (pressed_ && !act) no("act", ...whyAct(p)); if (used_ && !use) no("use", whyUse(p));
   if (use?.lunge) { if (now < lungeT || body.mode === "climb" || body.mode === "zip") return; lungeT = now + 1.6; const a = camYaw; body.vx += Math.sin(a) * 6.5; body.vz += Math.cos(a) * 6.5; if (body.mode === "ground") body.vy = 2.5; body.yaw = a; sound.play("vault"); }
   if (act?.send?.shut) (doorWas = items.get(act.send.id)), (doorT = now + 1);
-  for (const a of [act, use]) if (a?.emote) (emote = a.emote), (emoteT = now + (emote === 2 ? 2.4 : 1e9)); else if (a) act_(a.send);
+  for (const a of [act, use]) if (a?.up) getUp(); else if (a?.emote) (emote = a.emote), (emoteT = now + (emote === 2 ? 2.4 : 1e9)); else if (a) act_(a.send);
 }
 // ---- The wisp: a small light that travels with you. For a seeker it warms near hiders. ---------------------
 const wisp = { heat: 0, trend: 0, pulse: 0, way: null, led: 0, at: new THREE.Vector3(), s: new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })), c: new THREE.Color() };
@@ -684,7 +703,7 @@ function frame(t) {
     }
     // Pushing through a bush is loud, for you and for anyone listening.
     for (const [q, at] of [[body, null], ...seen.map((o) => [o.at, o.at])]) if (hypot(q.vx || 0, q.vz || 0) > 1.5 && now > (self.rustle || 0) && world.bushes.some((b) => Math.abs(b.x - q.x) < 2 && hypot(b.x - q.x, b.z - q.z) < b.r + 0.1 && Math.abs(b.y - q.y) < 1.2)) (self.rustle = now + 0.28), sound.play("rustle", at), stage.puff(q, 3, { color: 0x7f9a4a, up: 1.2, size: 0.12, y: 0.6, fade: 0.9 });
-    hud(dt); drawMini(dt); if (mapOpen) drawMap(); lessons?.tick(dt); sound.ears(stage.cam); voices();
+    hud(dt); placeTags(); drawMini(dt); if (mapOpen) drawMap(); lessons?.tick(dt); sound.ears(stage.cam); voices();
     stage.draw(s, now, real, { blocked, bodies: [body, ...(shakes = shakes.filter((q) => q.till > now)), ...seen.map((o) => o.at)].slice(0, 4) });
     if (photoIn > 0 && !blocked && !menuOpen && !mapOpen && (photoIn -= dt) <= 0) remember(stage.photo());
   } else if (!link) title(dt, real);
@@ -732,7 +751,7 @@ async function enter(kind) {
     if (kind === "host") (openMenu("game"), setTimeout(checkRoom, 500));
     else if (kind === "daily") link.send({ type: "start" });
     else if (kind === "learn") lessons = new Lessons({ body: () => body, world: () => world, tucked: () => tucked, room: () => room, look: () => camYaw, send: (m) => link.send(m), toast, say: (t) => input.say(t), chime: () => sound.play("charm"), hats: () => earned({ rounds: 1 }), done: () => { lessons = null; $("lesson").hidden = true; } });
-    else toast(kind === "join" ? "Explore while the host sets up" : `${world.mood.name} on ${world.seed}, ${world.land.lay.toLowerCase()}. Go anywhere. ${input.kind === "touch" ? "Start" : input.names.start} hides three critters to find, and the menu has more games.`, 6);
+    else toast(kind === "join" ? "Explore while the host sets up" : `${world.mood.name} on ${world.seed}, ${world.land.lay.toLowerCase()}. Go anywhere. ${input.kind === "touch" ? "Start" : input.names.start} hides three critters to find, and the menu has more games${input.kind === "touch" ? ". Tap the small map to find it" : ""}.`, 6);
   } catch (e) { document.exitPointerLock?.(); $("error").textContent = e.message; }
   buttons.forEach((b) => (b.disabled = false));
 }
@@ -776,7 +795,7 @@ input.onbutton = (i) => {
   if (i === 1 || i === 9) return closeMenu();
   if (i === 4 || i === 5) { const all = [...$("menu").querySelectorAll("[data-tab]")], k = all.findIndex((b) => b.dataset.tab === tab), b = all[(k + (i === 5 ? 1 : all.length - 1)) % all.length]; show(b.dataset.tab); b.focus(); }
 };
-for (const [id, k] of [["tjump", "jump"], ["tact", "act"], ["tuse", "use"], ["tslip", "slip"], ["tdrop", "drop"], ["thide", "hide"], ["tstart", "start"], ["tmap", "map"], ["tmenu", "menu"]]) input.button($(id), k);
+for (const [id, k] of [["tjump", "jump"], ["tact", "act"], ["tuse", "use"], ["tslip", "slip"], ["tdrop", "drop"], ["thide", "hide"], ["tstart", "start"], ["mini", "map"], ["tmenu", "menu"], ["gact", "act"], ["ghide", "hide"], ["guse", "use"]]) input.button($(id), k);
 for (const t of ["pointerdown", "keydown"]) addEventListener(t, () => sound.wake(), { passive: true });
 input.arrows($("pad")); const walking = () => { document.body.dataset.walk = input.pads ? "pads" : "stick"; for (const id of ["walk", "walk2"]) $(id).querySelector("select").value = input.pads ? "pads" : "stick"; hudKey = ""; }; walking();
 for (const id of ["walk", "walk2"]) $(id).querySelector("select").onchange = (e) => { input.pads = e.target.value === "pads"; localStorage["hs.pads"] = e.target.value; input.lift(); walking(); if (menuOpen && tab === "how") drawControls(); };
@@ -784,7 +803,7 @@ for (const id of ["walk", "walk2"]) $(id).querySelector("select").onchange = (e)
 input.ontry = (k) => { if (!menuOpen || tab !== "how" || input.catching) return; const row = $("controls").querySelector(`[data-k="${["up", "down", "left", "right"].includes(k) ? "move" : k}"]`); if (!row) return; for (const e of $("controls").querySelectorAll(".tried")) e.classList.remove("tried"); for (const e of $("controls").querySelectorAll(`[data-a~="${k}"]`)) e.classList.add("tried"); row.classList.add("tried"); row.scrollIntoView({ block: "nearest" }); sound.play("tick"); };
 input.onkeys = () => { hudKey = charmKey = ""; lessons?.words(); };
 $("tocontrols").onclick = () => openMenu("how"); $("recheck").onclick = checkRoom;
-$("closemap").onclick = closeMap; $("devices").querySelectorAll("button").forEach((b) => (b.onclick = () => ((shownFor = b.dataset.kind), drawControls())));
+$("closemap").onclick = closeMap; $("mapmenu").onclick = () => { closeMap(); openMenu(); }; $("devices").querySelectorAll("button").forEach((b) => (b.onclick = () => ((shownFor = b.dataset.kind), drawControls())));
 $("rumble").checked = input.shake; $("rumble").onchange = () => { input.shake = $("rumble").checked; localStorage["hs.rumble"] = input.shake ? "1" : "0"; input.rumble(0.6); };
 // Escape lets go of the mouse without telling the page, so a mouse let go of while the page is in
 // front means Escape. If the page is not in front, or the browser took the mouse back by itself just

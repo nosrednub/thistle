@@ -18,7 +18,7 @@ import { who } from "./cast.js";
 import { within, lodge, shelter, leaning, lying, doorway, at as beside, facing, grips, DRAUGHT } from "./things.js";
 
 // Which rules this is. Islands have a VERSION of their own, so a change here never alters one.
-export const RULES = 8, NEAR = 150, GONE = 60;
+export const RULES = 9, NEAR = 150, GONE = 60;
 export const DEN = 12, SLIP = 60, FROST = 75, FIND_RANGE = 1.8, TAG_RANGE = 1.6, ARM_RANGE = 3.4;
 export const HEAT = [420, 260, 160, 90, 45, 20]; // metres; closer than each is one step warmer
 const SEARCH = 0.8, SENSE = 3, CHEST = 0.7, PRINTS = 80, SIGHT = 190;
@@ -26,7 +26,7 @@ const SEARCH = 0.8, SENSE = 3, CHEST = 0.7, PRINTS = 80, SIGHT = 190;
 // shrinks, and how long the wisp rests after being asked. Alone you always get plenty.
 export const CLUES = { few: [330, 45, 40, 45], some: [190, 26, 30, 20], many: [120, 15, 25, 10] };
 export const MODES = { hide: 1, tag: 2, stars: 1, sardines: 3 };
-export const DEFAULTS = { mode: "hide", hide: 120, seek: 600, tag: 240, even: false, clues: "some" };
+export const DEFAULTS = { mode: "hide", hide: 120, seek: 0, tag: 240, even: false, clues: "some" };
 const STARS = 480, stand = (s) => ({ ...s, mode: "ground", h: 1.25 });
 export const CHARMS = { frost: ["Frost", "Ember"], echo: ["Echo", "Owl"], feather: ["Feather", "Gust"] };
 const { hypot, min, max, round, PI } = Math, far = (a, b) => hypot(a.x - b.x, a.y - b.y, a.z - b.z), flat = (a, b) => hypot(a.x - b.x, a.z - b.z), num = (v, lo, hi, d) => (Number.isFinite(v) ? min(hi, max(lo, v)) : d);
@@ -258,7 +258,11 @@ export class Room {
     if (m.type === "travel" && idle && Number.isInteger(m.to) && this.world.hearths[m.to]) { const h = this.world.hearths[m.to]; this.letGo(p); p.tucked = false; this.you(p); return this.place(p, h.spots.find((s) => this.humans().every((o) => o === p || flat(o.s, s) > 0.8)) || h.spots[0]); }
     if (id === this.host) {
       if (m.type === "start" && idle) return this.start(m.fresh === true);
-      if (m.type === "stop" && this.phase !== "load") return this.lobby();
+      if (m.type === "stop" && this.phase !== "load") {
+        // With no time limit, this is how a good hider wins: the others give up looking.
+        const left = this.list("hider"); if (this.phase === "seek" && !this.settings.seek && !this.squash && this.humans().length > 1 && left.length) return this.finish(left.length > 1 ? `${left.length} hiders were never found` : `${left[0].name} was never found`, "hiders");
+        return this.lobby();
+      }
       if (m.type === "settings" && idle) {
         const s = this.settings;
         if (Object.hasOwn(MODES, m.mode)) s.mode = m.mode;
@@ -452,7 +456,7 @@ export class Room {
     h.s.h = 1.25;
     this.all({ type: "event", kind: "found", id: h.id, by: p.id, name: h.name, x: h.s.x, y: h.s.y, z: h.s.z });
     this.you(h);
-    if (!this.list("hider").length) return this.finish("Every hider was found", "seekers");
+    if (!this.list("hider").length) { const most = [...this.players.values()].filter((q) => q.foundBy).length > 1 && this.humans().length > 1; if (most) h.score += 1; return this.finish(most ? `${h.name} was the last to be found` : "Every hider was found", "seekers"); }
     this.spread(); this.roster();
   }
   // Sardines: found them? Now you are hiding here too.
@@ -570,7 +574,7 @@ export class Room {
       for (const p of this.list("hider")) {
         if (!p.joined) p.hidden += dt; this.guard(p);
         // Critters cannot keep quite still when somebody is close
-        if (p.bot && (p.cool.fidget || 0) < this.time && this.humans().some((o) => far(o.s, p.s) < 34)) (p.cool.fidget = this.time + 9 + this.rng() * 5), this.noise({ x: p.s.x, y: p.s.y, z: p.s.z }, "bush", 36, p.id);
+        if (p.bot && (p.cool.fidget || 0) < this.time && this.humans().some((o) => far(o.s, p.s) < 34)) (p.cool.fidget = this.time + 22 + this.rng() * 14), this.noise({ x: p.s.x, y: p.s.y, z: p.s.z }, "bush", 36, p.id);
         if (p.tucked && p.item == null && this.pads(p.s) && (p.kind !== 5 || this.settings.even) && (p.cool.bubble || 0) < this.time) (p.cool.bubble = this.time + 7), this.noise({ ...p.s, y: this.world.water(p.s.x, p.s.z) }, "bubbles", 16, p.id);
         if (this.time - p.told > every && p.slip <= this.time) { const r = from * (to / from) ** u; if (p.rumour.r > from || r < p.rumour.r * 0.97) this.rumour(p, r), (news = true); else p.told = this.time; }
       }
