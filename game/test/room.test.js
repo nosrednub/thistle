@@ -191,3 +191,19 @@ test("with no time limit, ending the round lets whoever is still hidden win", ()
   const t = table(3); quick(t, { seek: 0 }); t.run(1500 * 1); assert.equal(t.room.phase, "seek"); assert.equal(t.room.ends, Infinity);
   t.room.receive("p0", { type: "stop" }); assert.equal(t.room.phase, "results"); assert.ok(t.room.list("hider").every((p) => p.score === 3)); assert.ok(t.room.list("hider").length > 0);
 });
+
+test("an animal that is helped leads to a hider, but never right up to them", () => {
+  for (const kind of ["robin", "jar", "squirrel"]) for (let go = 0; go < 6; go++) {
+    const t = table(2); quick(t, { seek: 0 }); t.run(11); const { room } = t; assert.equal(room.phase, "seek"); assert.ok(room.friends.length >= 6, `only ${room.friends.length} animals`);
+    const p = room.list("seeker")[0], h = room.list("hider")[0], f = room.friends.filter((q) => q.kind === kind)[go % 2]; assert.ok(f, kind);
+    p.s = { ...p.s, x: f.x + 0.8, y: f.y, z: f.z, h: 1.25 }; p.moved = room.time; room.receive(p.id, { type: "help", id: f.id }); t.run(4); assert.notEqual(f.state, "stuck", kind);
+    const start = Math.hypot(f.x - h.s.x, f.z - h.s.z); let near = 1e9;
+    for (let i = 0; i < 300 && room.friends.includes(f); i++) { if (kind === "robin") p.s = { ...p.s, x: f.x + 12, z: f.z, y: 200 }; p.moved = room.time; t.run(1); near = Math.min(near, Math.hypot(f.goal.x - h.s.x, f.goal.z - h.s.z)); if (kind !== "robin" && i > 60) break; }
+    if (kind !== "jar") assert.ok(near < 46 && near > 6, `${kind} ended ${near} m away`); else assert.ok(near < start + 13);
+  }
+});
+test("walking off, or hiding, does not free an animal", () => {
+  const t = table(2); quick(t, { seek: 0 }); t.run(11); const { room } = t, p = room.list("seeker")[0], h = room.list("hider")[0], f = room.friends[0];
+  h.s = { ...h.s, x: f.x + 0.5, y: f.y, z: f.z }; room.receive(h.id, { type: "help", id: f.id }); t.run(5); assert.equal(f.state, "stuck");
+  p.s = { ...p.s, x: f.x + 0.5, y: f.y, z: f.z }; room.receive(p.id, { type: "help", id: f.id }); t.run(1); p.s = { ...p.s, x: f.x + 9 }; t.run(5); assert.equal(f.state, "stuck");
+});

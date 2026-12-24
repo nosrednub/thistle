@@ -15,10 +15,11 @@
 import { makeWorld, newSeed, stream, fingerprint } from "./world.js";
 import { starfield } from "./extras.js";
 import { who } from "./cast.js";
+import { FRIENDS, HELP, friendsFor, thank, lead } from "./friends.js";
 import { within, lodge, shelter, leaning, lying, doorway, at as beside, facing, grips, DRAUGHT } from "./things.js";
 
 // Which rules this is. Islands have a VERSION of their own, so a change here never alters one.
-export const RULES = 9, NEAR = 150, GONE = 60;
+export const RULES = 10, NEAR = 150, GONE = 60;
 export const DEN = 12, SLIP = 60, FROST = 75, FIND_RANGE = 1.8, TAG_RANGE = 1.6, ARM_RANGE = 3.4;
 export const HEAT = [420, 260, 160, 90, 45, 20]; // metres; closer than each is one step warmer
 const SEARCH = 0.8, SENSE = 3, CHEST = 0.7, PRINTS = 80, SIGHT = 190;
@@ -55,7 +56,9 @@ export class Room {
     for (const p of this.players.values()) (p.item = null), (p.tucked = false);
   }
   // Between rounds the island stays as people left it. Only tracks and charms are renewed.
-  clean() { this.prints = []; this.due = []; this.taken = this.world.charms.map(() => 0); this.decoy = null; }
+  clean() { this.prints = []; this.due = []; this.taken = this.world.charms.map(() => 0); this.decoy = null; this.friends = []; }
+  // Animals are told of as they are, and those on the move go out with every snapshot.
+  zoo() { const r = (v) => round(v * 100) / 100; return { type: "friends", list: this.friends.map(({ id, kind, x, y, z, yaw, state }) => ({ id, kind, x: r(x), y: r(y), z: r(z), yaw: r(yaw), state })) }; }
   things() { return { type: "items", all: true, items: this.items.filter((q) => q.moved).map((q) => this.show(q)) }; }
   all(m, but) { for (const p of this.players.values()) if (!p.bot && !but?.(p)) this.send(p.id, m); }
   list(role) { return [...this.players.values()].filter((p) => p.role === role); }
@@ -90,7 +93,7 @@ export class Room {
   greet(p, at, back = false) {
     this.send(p.id, { type: "welcome", id: p.id, seed: this.phase === "load" ? this.coming : this.settings.seed, print: this.phase === "load" ? null : this.print, spawn: at, back });
     if (this.phase === "load") this.waiting.add(p.id);
-    else { this.send(p.id, this.things()); this.send(p.id, { type: "charms", on: this.charms() }); if (this.stars) this.send(p.id, this.sky()); this.you(p); if (this.phase === "seek") this.spread(); }
+    else { this.send(p.id, this.things()); this.send(p.id, { type: "charms", on: this.charms() }); this.send(p.id, this.zoo()); if (this.stars) this.send(p.id, this.sky()); this.you(p); if (this.phase === "seek") this.spread(); }
     this.roster();
   }
   // A link that drops is usually back within seconds. Keep their place until it is clear it will not be.
@@ -198,6 +201,7 @@ export class Room {
     // Seekers set out from wherever they are, and learn what has been moved meanwhile.
     for (const p of this.list("seeker")) this.send(p.id, this.things());
     this.all({ type: "charms", on: this.charms() });
+    this.friends = friendsFor(this.world, this.daily ? 0 : this.round, this.meet); this.all(this.zoo());
     this.all({ type: "event", kind: "release" });
     for (const p of this.players.values()) this.you(p);
     this.spread();
@@ -220,7 +224,7 @@ export class Room {
     this.phase = "lobby"; this.ends = Infinity; this.ring = null; this.stars = null; this.squash = false;
     for (const p of [...this.players.values()]) if (p.bot) this.players.delete(p.id); else p.role = "free";
     this.clean(); this.gathering();
-    this.all(this.things());
+    this.all(this.things()); this.all(this.zoo());
     this.all({ type: "charms", on: this.charms() });
     for (const p of this.players.values()) this.you(p);
     this.roster();
@@ -279,6 +283,7 @@ export class Room {
     if (m.type === "drop") return this.setDown(p);
     if (m.type === "charm") return this.use(p, m.kind);
     if (m.type === "ask") return this.ask(p);
+    if (m.type === "help") return this.help(p, m.id);
     if (p.role === "seeker") return;
     if (m.type === "tuck" && !p.tucked) this.tuck(p, true);
     else if (m.type === "untuck" && p.tucked) this.tuck(p, false);
@@ -470,6 +475,21 @@ export class Room {
     if (!left) return this.finish(`${p.name} was the last to squeeze in`);
     this.roster();
   }
+  // Stay beside an animal for a moment and it is free. Walk off and you have to start again.
+  help(p, id) {
+    const f = this.friends.find((q) => q.id === id); if (this.phase !== "seek" || p.role !== "seeker" || !f || f.state !== "stuck") return; if (p.item != null || far(f, p.s) > HELP + 0.2) return void this.send(p.id, { type: "event", kind: "cannot" });
+    p.helping = { id, t: 0 }; this.send(p.id, { type: "event", kind: "helping", id, need: FRIENDS[f.kind].need });
+  }
+  kind(dt) {
+    for (const p of this.list("seeker")) if (p.helping) {
+      const f = this.friends.find((q) => q.id === p.helping.id); if (!f || f.state !== "stuck" || far(f, p.s) > HELP + 0.6) { p.helping = null; this.send(p.id, { type: "event", kind: "helping", id: null }); continue; }
+      if ((p.helping.t += dt) < FRIENDS[f.kind].need) continue;
+      p.helping = null; const h = this.list("hider").filter((h) => !h.joined && h.frost <= this.time && h.slip <= this.time).sort((a, b) => flat(a.s, f) - flat(b.s, f))[0], from = { x: f.x, y: f.y, z: f.z };
+      p.score += 1; thank(this.world, f, p.id, h?.s, this.rng); this.log("helped", from);
+      this.all({ type: "event", kind: "helped", id: f.id, of: f.kind, by: p.id, name: p.name, from, x: f.x, y: f.y, z: f.z, none: !h }); this.roster();
+    }
+    const n = this.friends.length; this.friends = this.friends.filter((f) => f.state === "stuck" || !lead(this.world, f, this.players.get(f.by)?.s, dt)); if (n !== this.friends.length) this.all(this.zoo());
+  }
   // Asked, the wisp leans one way for a moment. From outside the search area it points there. Inside,
   // it leans towards whoever is nearest, a little wide of the mark.
   ask(p) {
@@ -578,7 +598,7 @@ export class Room {
         if (p.tucked && p.item == null && this.pads(p.s) && (p.kind !== 5 || this.settings.even) && (p.cool.bubble || 0) < this.time) (p.cool.bubble = this.time + 7), this.noise({ ...p.s, y: this.world.water(p.s.x, p.s.z) }, "bubbles", 16, p.id);
         if (this.time - p.told > every && p.slip <= this.time) { const r = from * (to / from) ** u; if (p.rumour.r > from || r < p.rumour.r * 0.97) this.rumour(p, r), (news = true); else p.told = this.time; }
       }
-      if (news) this.spread();
+      if (news) this.spread(); this.kind(dt);
       for (const p of this.list("seeker")) {
         if (this.phase !== "seek") break;
         this.reach(p, dt);
@@ -595,7 +615,7 @@ export class Room {
     this.snap -= dt;
     if (this.snap > 0) return;
     this.snap = max(0, this.snap + 0.05); // keep an even 20 a second
-    const r2 = (v) => round(v * 1000) / 1000;
+    const r2 = (v) => round(v * 1000) / 1000, moving = this.friends.filter((f) => f.state !== "stuck").map((f) => [f.id, r2(f.x), r2(f.y), r2(f.z), r2(f.yaw), f.state === "sing" ? 2 : f.waits ? 1 : 0]);
     for (const me of this.players.values()) {
       if (me.bot) continue;
       const seen = [];
@@ -609,7 +629,7 @@ export class Room {
         if (h < 1) q.h = 0.72;
         seen.push(q);
       }
-      this.send(me.id, { type: "snap", t: this.time, p: seen });
+      this.send(me.id, { type: "snap", t: this.time, p: seen, ...(moving.length && !this.away(me) ? { b: moving } : null) });
     }
   }
 }

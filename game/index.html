@@ -69,6 +69,7 @@
   #play:has(#lesson:not([hidden])) #toast { width: min(400px, 36vw); font-size: 20px; }
   #play:has(#warm:not([hidden])) #toast { top: 29%; }
   #bottom { bottom: 20px; left: 50%; transform: translateX(-50%); display: grid; gap: 12px; justify-items: center; } #keys { display: flex; gap: 18px; font-size: 14.5px; white-space: nowrap; min-height: 24px; } #keys kbd { margin-right: 7px; text-shadow: none; }
+  #busy { display: grid; gap: 6px; justify-items: center; color: #fff6de; text-shadow: 0 1px 4px #000c; } #busy i { display: block; width: 190px; height: 7px; border-radius: 9px; background: #0a161b99; overflow: hidden; } #busy b { display: block; height: 100%; width: 0; background: #ffd66b; } #busy[hidden] { display: none; }
   #stamina { width: 190px; height: 8px; border-radius: 9px; background: #0a161b99; opacity: 0; transition: opacity 0.25s; overflow: hidden; } #stamina i { display: block; height: 100%; background: #b6e35c; border-radius: 9px; } #stamina.tired i { background: #ef6a3f; }
   #charms { left: 18px; bottom: 18px; display: flex; gap: 10px; } #charms div { background: var(--glass); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; font-size: 13px; text-shadow: none; min-width: 84px; } #charms div.off { opacity: 0.42; } #charms b { display: block; font-size: 15px; margin-top: 6px; } #charms em { font-style: normal; color: var(--gold); }
   #warm { top: 82px; left: 50%; transform: translateX(-50%); text-align: center; font-size: 15px; } #warm div { display: flex; gap: 5px; margin: 0 auto 5px; width: 210px; } #warm i { flex: 1; height: 9px; border-radius: 5px; background: #0a161b99; transition: background 0.4s; }
@@ -105,7 +106,7 @@
   <div id="warm" class="hud" hidden><div><i></i><i></i><i></i><i></i><i></i><i></i></div><span></span><p id="area" hidden><i>▲</i><span></span></p></div>
   <div id="toast" class="hud" role="status"></div>
   <div id="lesson" class="hud" hidden><h2></h2><p></p><small></small></div>
-  <div id="bottom" class="hud"><div id="hint" role="status" hidden></div><div id="stamina"><i></i></div><div id="keys"></div></div>
+  <div id="bottom" class="hud"><div id="hint" role="status" hidden></div><div id="busy" hidden><span></span><i><b></b></i></div><div id="stamina"><i></i></div><div id="keys"></div></div>
   <div id="charms" class="hud"></div>
   <div id="stick" hidden><i></i></div>
   <div id="tags"><button id="ghide" tabindex="-1" hidden></button><button id="gact" tabindex="-1" hidden></button><button id="guse" tabindex="-1" hidden></button></div>
@@ -155,6 +156,7 @@
       <h2>How to play</h2>
       <p>Hiders get time to travel, then settle in. Where you are when the seekers set out becomes your den. Leave it and birds fly up for everyone to see, except once a round, when you can slip away. Be the last one found, or stay hidden until the host ends the round. The host can also set a time limit: outlast it and you win.</p>
       <p>Seekers carry a wisp that warms as they get closer. An arrow leads to the search area, a ring of orange light with somebody hiding inside, which shrinks as time passes. Ask your wisp and it leans towards them for a moment. Get close enough to touch and you have found them. Find everyone to win. Anyone found joins the search.</p>
+      <p>Little animals get into trouble around the island: a robin caught in brambles, fireflies shut in a jar, a squirrel that has lost its acorn. A seeker who stops to help one is shown the way towards somebody hiding, though never the exact spot. Listen for them, or look for a green paw on the map. Hiders are told when an animal has been helped.</p>
       <dl><dt>Frost</dt><dd>Hiders: the wisp cannot feel you for a while. For seekers it is an Ember, which shrinks the search area.</dd><dt>Echo</dt><dd>Hiders: a false trail far from you. For seekers it is an Owl, which looks towards the nearest hider.</dd><dt>Feather</dt><dd>Hiders: one more chance to slip away. For seekers it is a Gust, which throws you into the sky.</dd></dl>
       <div id="signs"></div>
       <h2>Between rounds</h2><p>Rounds follow on from wherever you are. Between them, everybody meets at the nearest campfire. Sit there a moment and you tire half as fast for two minutes. Campfires you have found are on your map, and you can travel between them.</p></section>
