@@ -39,7 +39,7 @@ const friendly = (e) => ({
 export function check(code, limit = 12000) {
   return new Promise((ok) => {
     const p = new Peer(), from = Date.now(); let stage = "service", again = 0; const end = (r) => { clearTimeout(t); clearTimeout(again); p.destroy(); ok({ ok: false, stage, ms: Date.now() - from, ...r }); }, t = setTimeout(end, limit);
-    const go = () => { stage = "room"; const c = p.connect(PREFIX + code, { reliable: true, serialization: "json" }); c.on("open", () => ((stage = "link"), c.send({ type: "hello" }))); c.on("data", (m) => m?.type === "hi" && end({ ok: true, edition: m.edition })); };
+    const go = () => { stage = "room"; const c = p.connect(PREFIX + code, { reliable: true, serialization: "json" }); c.on("open", () => ((stage = "link"), c.send({ type: "hello" }))); c.on("data", (m) => m?.type === "hi" && end({ ok: true, edition: m.edition, seed: m.edition === EDITION ? m.seed : null })); };
     p.on("open", go); p.on("error", (e) => (e.type === "peer-unavailable" ? (again = setTimeout(go, 1200)) : end()));
   });
 }
@@ -85,7 +85,7 @@ export function host(name, opts, on, tries = 0) {
         c.on("data", (m) => {
           heard = Date.now();
           if (--budget < 0 || !m || typeof m !== "object") return;
-          if (m.type === "hello" && !id) return void (c.send({ type: "hi", edition: EDITION }), clearInterval(refill), setTimeout(() => c.close(), 1500));
+          if (m.type === "hello" && !id) return void (c.send({ type: "hi", edition: EDITION, seed: room.world?.seed }), clearInterval(refill), setTimeout(() => c.close(), 1500));
           if (m.type === "join" && !id) {
             if (m.version !== EDITION) { if (later(m.version)) on({ type: "outdated" }); return c.send({ type: "stale", edition: EDITION }); }
             const known = typeof m.key === "string" && [...keys].find(([, k]) => k === m.key)?.[0];

@@ -61,35 +61,54 @@ function grow(seed) {
   // Once drawn, an island has given up its shapes to the graphics card. To see it again, grow it again.
   if (grown.get(seed)?.w?.spent && world?.seed !== seed) grown.delete(seed);
   if (!grown.has(seed)) {
-    const bar = (k) => ($("loading").querySelector("i").style.width = k * 100 + "%");
+    const bar = (k) => { for (const id of ["loading", "soon"]) $(id).querySelector("i").style.width = k * 100 + "%"; }, halt = { now: false };
     const p = (async () => {
       const crew = gather(seed), g = growWorld(seed, crew); let t = performance.now(), k = 0, back;
       try { for (;;) {
         const q = g.next(back); back = undefined; if (q.done) return q.value;
-        if (q.value?.then) { crew.tell = (f) => bar(k + (0.95 - k) * f * 0.6); back = await q.value; t = performance.now(); } else bar((k = q.value));
-        if (performance.now() - t > ($("loading").hidden ? 5 : 12)) await breathe(), (t = performance.now()); // less at a time while somebody is still playing
-      } } catch (e) { grown.delete(seed); throw e; } finally { crew?.end(); }
-    })(); grown.set(seed, p); p.then((w) => (p.w = w));
+        if (q.value?.then) { crew.tell = (f) => bar(k + (0.95 - k) * f * 0.6); back = await q.value; if (halt.now) throw new Error("halted"); t = performance.now(); } else bar((k = q.value));
+        if (performance.now() - t > ($("loading").hidden ? 5 : 12)) await breathe(), (t = performance.now()); // less at a time while somebody is still playing, or looking at the menu
+        if (halt.now) throw new Error("halted");
+      } } catch (e) { if (grown.get(seed) === p) grown.delete(seed); throw e; } finally { crew?.end(); }
+    })(); p.halt = halt; grown.set(seed, p); p.then((w) => (p.w = w), () => {});
     for (const k of grown.keys()) if (grown.size > 2 && k !== seed && k !== world?.seed) grown.delete(k);
   }
   return grown.get(seed);
 }
-async function loadWorld(seed, again = false) {
-  seed = String(seed);
+// quiet: behind the menu, which stays open. A later call takes the place of an earlier one.
+let loads = 0;
+async function loadWorld(seed, again = false, quiet = false) {
+  seed = String(seed); const turn = ++loads;
   if (world?.seed === seed && !again) return;
   $("loading").querySelector("h2").textContent = `${{ isle: "Growing", sky: "Raising", deep: "Carving out" }[realmOf(seed)]} ${seed}`;
-  $("loading").hidden = false;
+  $("soon").querySelector("span").textContent = $("loading").querySelector("h2").textContent; $("soon").hidden = !quiet; if (!quiet) $("loading").hidden = false;
   await new Promise((r) => setTimeout(r, 30));
-  const w = await grow(seed);
+  const w = await grow(seed); if (turn !== loads) return;
   for (const q of items.values()) q.mesh.removeFromParent();
   items = new Map(); flights = []; shakes = []; rumours = []; birds = []; pin = null; taken = ""; fires = new Set([0]); night(); emote = 0;
   world = w; chart = null; title.at = null; for (const k of grown.keys()) if (k !== seed) grown.delete(k); // let the last island go
   stage.load(w); depths.clear(); cloths.clear(); statues.clear(); dreams.clear();
   chart = new Chart(w);
   layout([]);
-  photoIn = 3;
-  $("loading").hidden = true;
+  photoIn = 3; coming = null;
+  $("loading").hidden = $("soon").hidden = true; requestAnimationFrame(() => $("c").classList.add("on"));
 }
+// ---- The island behind the menu --------------------------------------------------------
+let coming = null, first_ = null;
+function backdrop(seed) {
+  if (world || coming) return; const b = (coming = { seed: String(seed) });
+  b.ready = loadWorld(seed, false, true).catch((e) => { if (e.message === "halted") return; coming = null; sorry("The world would not grow", "Something went wrong while making it. Load the page again for another one."); throw e; });
+}
+// Somewhere else is wanted after all: stop, so that two islands never grow at once
+function unwanted() { const b = coming; coming = null; $("soon").hidden = true; if (!b) return; loads++; const p = grown.get(b.seed); if (p && !p.w) (p.halt.now = true), grown.delete(b.seed); }
+// Ask the room which island it is on, and grow that one while its guest is still typing a name
+async function invited(code) {
+  const mine = knocking; $("soon").hidden = false; $("soon").querySelector("span").textContent = "Looking for your friend's island"; $("soon").querySelector("i").style.width = "4%";
+  const q = await net.check(code, 9000); if (mine !== knocking || link || world || coming) return;
+  backdrop(q.ok && typeof q.seed === "string" && q.seed.length < 60 ? q.seed : first_());
+}
+// Whoever goes in needs an island under their feet
+async function landed() { if (world) return; if (!coming) backdrop(first_()); $("loading").hidden = false; $("soon").hidden = true; await coming?.ready; if (!world) throw new Error("The island did not grow. Try again."); }
 // ---- Loose things ------------------------------------------------------------------------
 function layout(changed) { col = world.col.fork(); arrange(world.items); arrange(changed); }
 function arrange(list) {
@@ -478,7 +497,7 @@ async function checkRoom() {
   if (q.ok) say_(`Ready. A test visitor found this room and got in, in ${(q.ms / 1000).toFixed(1)} seconds.`, "good");
   else (say_(q.stage === "service" ? "This network cannot reach the introduction service, so friends cannot find you. Try another network or a phone hotspot." : q.stage === "room" ? "Friends cannot find this room yet. Trying again…" : "Friends can find this room, but this network blocks direct connections. Try another network or a phone hotspot.", "bad"), q.stage === "room" && (link.renew?.(), setTimeout(() => mine === checking && checkRoom(), 4000)));
 }
-function openMenu(to) { for (const t of ["game", "you", "lands"]) $("menu").querySelector(`[data-tab="${t}"]`).hidden = !link; $("quit").hidden = !link; $("unstick").hidden = !link; $("resume").textContent = $("backtop").textContent = link ? "Back to the game" : "Back"; if (!link) ($("where").textContent = "Thistle"), (to = ["how", "set"].includes(to) ? to : "how"); closeMap(); menuOpen = true; input.active = false; input.down.clear(); document.exitPointerLock?.(); $("menu").hidden = false; show(to || tab); }
+function openMenu(to) { if (link && !world) return; for (const t of ["game", "you", "lands"]) $("menu").querySelector(`[data-tab="${t}"]`).hidden = !link; $("quit").hidden = !link; $("unstick").hidden = !link; $("resume").textContent = $("backtop").textContent = link ? "Back to the game" : "Back"; if (!link) ($("where").textContent = "Thistle"), (to = ["how", "set"].includes(to) ? to : "how"); closeMap(); menuOpen = true; input.active = false; input.down.clear(); document.exitPointerLock?.(); $("menu").hidden = false; show(to || tab); }
 function closeMenu() { menuOpen = false; input.catching = null; $("menu").hidden = true; input.active = !!link; if (link && !mapOpen) (input.lock(), $("c").focus({ preventScroll: true })); }
 function show(to) { tab = to; for (const b of $("menu").querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", b.dataset.tab === to); for (const s of $("menu").querySelectorAll("[data-page]")) s.hidden = s.dataset.page !== to; if (to === "how") drawControls(); refresh(); }
 $("menu").querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => show(b.dataset.tab)));
@@ -498,7 +517,7 @@ function worlds() {
   const can = idleHost();
   $("worldnote").textContent = can ? "Choose a kind of world to visit somewhere new, or go back to a place you have been. Hearts are kept for good." : "Only the host can change world, between rounds. You can still share the ones you like.";
   $("newrow").hidden = !can;
-  $("worlds").replaceChildren(...visited().map((q) => { const b = el("button", { disabled: !can || q.seed === world.seed, title: q.seed === world.seed ? "You are here" : `Go back to ${q.seed}` }, el("img", { src: q.photo || "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==", alt: "" }), el("b", { textContent: q.seed }), el("span", { textContent: q.seed === world.seed ? "You are here" : q.theme })); b.onclick = () => (settings(q.seed), closeMenu()); const h = pressed(el("button", { textContent: q.love ? "♥ Kept" : "♡ Keep" }), q.love), l = el("button", { textContent: "Share" }); h.onclick = () => (love(q.seed), worlds()); l.onclick = () => share(q.seed, l); return el("div", { className: "land" }, b, el("div", { className: "row" }, h, l)); }));
+  $("worlds").replaceChildren(...visited().map((q) => { const b = el("button", { disabled: !can || q.seed === world?.seed, title: q.seed === world.seed ? "You are here" : `Go back to ${q.seed}` }, el("img", { src: q.photo || "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==", alt: "" }), el("b", { textContent: q.seed }), el("span", { textContent: q.seed === world.seed ? "You are here" : q.theme })); b.onclick = () => (settings(q.seed), closeMenu()); const h = pressed(el("button", { textContent: q.love ? "♥ Kept" : "♡ Keep" }), q.love), l = el("button", { textContent: "Share" }); h.onclick = () => (love(q.seed), worlds()); l.onclick = () => share(q.seed, l); return el("div", { className: "land" }, b, el("div", { className: "row" }, h, l)); }));
 }
 function refresh() {
   if (!room) return;
@@ -877,7 +896,7 @@ function frame(t) { requestAnimationFrame(frame); try { turn(t); bad = 0; } catc
 // picture fail? Then load the page again and go on from the same place.
 setInterval(() => {
   if (!link || document.hidden) return void (sick = 0); const why = stage.lost ? "the graphics card was lost" : bad > 40 ? "every picture failed" : busy ? "a world did not finish" : ""; sick = why ? sick + 1 : 0;
-  if (sick < (busy ? 60 : stage.lost ? 10 : 2)) return; sick = -30; wrong("Started again: " + why); const code = link.code, seed = world.seed, spot = { x: body.x, y: body.y, z: body.z, yaw: body.yaw };
+  if (sick < (busy ? 60 : stage.lost ? 10 : 2)) return; sick = -30; wrong("Started again: " + why); const code = link.code, seed = world?.seed ?? coming?.seed ?? first_(), spot = { x: body.x, y: body.y, z: body.z, yaw: body.yaw };
   const kind = !code ? "solo" : link.room ? "host" : "join"; if (!restart({ do: kind, code, spot, settings: room?.settings }, kind === "join" ? { room: code } : { seed })) leave("The game stopped and could not start again by itself. Close the page and open it again.");
 }, 1000);
 function turn(t) {
@@ -951,9 +970,9 @@ async function enter(kind, retry = false) {
   sound.wake(); input.lock(); $("error").textContent = kind === "host" || kind === "join" ? "Connecting…" : ""; buttons.forEach((b) => (b.disabled = true));
   try {
     // Two people can only meet if both have the same version, so look before opening a door or knocking on one
-    if (kind === "host" || kind === "join") { const s = await newer(), code = $("code").value.trim(); if (s && renew(s, { do: kind, code: kind === "join" ? code : null }, kind === "join" ? { room: code } : { seed: world.seed })) return; }
-    if (kind === "daily") await loadWorld(today()); if (kind === "learn") await loadWorld("Thistle");
-    const opts = { seed: world.seed, world, grow, look: stats().hat, kind: stats().kind, daily: kind === "daily", ...(kind === "host" && back?.code && { code: back.code, again: true, before: back.settings ? { settings: back.settings, players: [] } : null }), now: () => ({ seed: world.seed, world, at: { x: body.x, y: body.y, z: body.z, yaw: body.yaw } }) };
+    if (kind === "host" || kind === "join") { const s = await newer(), code = $("code").value.trim(); if (s && renew(s, { do: kind, code: kind === "join" ? code : null }, kind === "join" ? { room: code } : { seed: world?.seed ?? coming?.seed ?? first_() })) return; }
+    if (kind === "daily" || kind === "learn") { const to = kind === "daily" ? today() : "Thistle"; if (coming && coming.seed !== to) unwanted(); await loadWorld(to); } else if (kind === "join") { if (coming && $("code").value.trim().toUpperCase() !== (params.get("room") || "").toUpperCase()) unwanted(); } else await landed();
+    const opts = { seed: world?.seed, world, grow, look: stats().hat, kind: stats().kind, daily: kind === "daily", ...(kind === "host" && back?.code && { code: back.code, again: true, before: back.settings ? { settings: back.settings, players: [] } : null }), now: () => ({ seed: world.seed, world, at: { x: body.x, y: body.y, z: body.z, yaw: body.yaw } }) };
     if (kind === "join") { const code = $("code").value.trim(); if (code.length !== 5) throw new Error("Room codes have five letters or numbers."); link = await net.join(code, name, opts, onMessage, () => leave("You lost the connection to the room. If your friends are still playing, join again with the code."), (t) => ($("error").textContent = t)); }
     else link = kind === "host" ? await net.host(name, opts, onMessage) : net.solo(name, opts, onMessage);
     $("title").hidden = true; $("play").hidden = false; $("error").textContent = ""; input.active = true; if (kind !== "join") remember(); refresh();
@@ -962,7 +981,7 @@ async function enter(kind, retry = false) {
     else if (kind === "daily") link.send({ type: "start" });
     else if (kind === "learn") lessons = new Lessons({ body: () => body, world: () => world, tucked: () => tucked, room: () => room, look: () => camYaw, send: (m) => link.send(m), toast, say: (t) => input.say(t), chime: () => sound.play("charm"), hats: () => earned({ rounds: 1 }), done: () => { lessons = null; $("lesson").hidden = true; } });
     else toast(kind === "join" ? "Explore while the host sets up" : `${world.mood.name} on ${world.seed}, ${world.land.lay.toLowerCase()}. Go anywhere. ${input.kind === "touch" ? "Start" : input.names.start} hides three critters to find, and the menu has more games${input.kind === "touch" ? ". Tap Menu at the top to open it" : ""}.`, 6);
-  } catch (e) { document.exitPointerLock?.(); $("error").textContent = e.message; }
+  } catch (e) { document.exitPointerLock?.(); $("loading").hidden = true; $("error").textContent = e.message; if (!world && !coming) backdrop(first_()); }
   buttons.forEach((b) => (b.disabled = false));
 }
 // Keep a phone or tablet from going to sleep in the middle of a round.
@@ -971,13 +990,13 @@ document.addEventListener("visibilitychange", () => !document.hidden && link && 
 function leave(why = "") {
   low = false; checking++; near_ = null; $("hint").hidden = true; awake(false);
   link?.close(); link = myId = null; clear(); rested = 0;
-  input.active = false; document.exitPointerLock?.(); $("menu").hidden = $("play").hidden = $("lesson").hidden = $("loading").hidden = true; $("title").hidden = false; $("error").textContent = why; wardrobe();
+  input.active = false; document.exitPointerLock?.(); $("menu").hidden = $("play").hidden = $("lesson").hidden = $("loading").hidden = true; $("title").hidden = false; $("error").textContent = why; wardrobe(); if (!world && !coming) backdrop(first_());
 }
 // Forget the round and everybody in it
 function clear() {
   closeMap(); room = lessons = null; menuOpen = tucked = busy = false; waiting = []; carry = null; peek = 0; rumours = []; birds = []; pin = null; night(); honey.set(null); race.set(null); emote = 0; home = null; mineNow = { charms: {}, slips: 0, slip: 0, frost: 0, acorns: 0, den: null };
-  layout([]); friends.clear(); helping = pulling = rolling = pushed = null; statues.clear(); dreams.clear(); replay.clear(); for (const o of others.values()) drop(o); others.clear(); snaps.length = 0; self.prop?.removeFromParent(); Object.assign(self, { prop: null, kind: null }); mine?.dispose(); mine = null;
-  for (let i = 0; i < world.charms.length; i++) stage.world.userData.charm(i, true); taken = "";
+  if (world) layout([]); friends.clear(); helping = pulling = rolling = pushed = null; statues.clear(); dreams.clear(); replay.clear(); for (const o of others.values()) drop(o); others.clear(); snaps.length = 0; self.prop?.removeFromParent(); Object.assign(self, { prop: null, kind: null }); mine?.dispose(); mine = null;
+  for (let i = 0; i < (world?.charms.length || 0); i++) stage.world.userData.charm(i, true); taken = "";
 }
 for (const k of ["host", "solo", "learn", "daily"]) $(k).onclick = () => enter(k);
 $("title").querySelector("form").onsubmit = (e) => (e.preventDefault(), enter("join"));
@@ -1041,7 +1060,16 @@ let heldAt = 0; document.addEventListener("pointerlockchange", () => { if (docum
 addEventListener("keydown", (e) => { if (e.code !== "Escape") return; if (!link) return void (menuOpen && closeMenu()); mapOpen ? closeMap() : menuOpen ? closeMenu() : openMenu(); });
 if (params.has("daily")) ($("daily").className = "go"), ($("host").className = "");
 wardrobe();
-// A link can name an island, but only for the first visit: refresh, and a new one grows
-loadWorld(params.has("daily") ? today() : params.get("seed")?.slice(0, 24) || newSeed(Math.random, !visited().length || aged(navigator.userAgent) ? "isle" : undefined)).then(() => { $("title").hidden = false; if (params.has("seed")) $("title").querySelector(".sub").textContent = params.has("v") && +params.get("v") !== VERSION ? "This link is from an older version of the game, so the island has changed since." : `Somebody wants to show you ${world.seed}. Go and get lost in it.`; if (params.has("seed") || params.has("daily")) history.replaceState(null, "", location.pathname + (params.has("room") ? `?room=${params.get("room")}` : "")); if (carry_?.do === "join" && carry_.code) ($("code").value = carry_.code), enter("join"); else if (["host", "solo"].includes(carry_?.do)) { const { do: kind, spot } = carry_; enter(kind).then(() => { if (!spot || !link) return; if (kind === "solo") spawnAt(spot); toast(kind === "solo" ? "The game had stopped, so it started again by itself where you were." : "The game had stopped, so it started again by itself, with the same room code.", 5); }); } }).catch((e) => { sorry("The world would not grow", "Something went wrong while making it. Load the page again for another one."); throw e; });
+// The menu is there at once, and an island grows behind it. A link can name one, but only for the first
+// visit: refresh, and a new one grows. Whoever was sent a room code gets the island their friend is on.
+{
+  const named = params.has("daily") ? today() : params.get("seed")?.slice(0, 24), code = (params.get("room") || "").toUpperCase(), fresh_ = () => newSeed(Math.random, !visited().length || aged(navigator.userAgent) ? "isle" : undefined);
+  first_ = () => named || fresh_(); $("title").hidden = false; $("loading").hidden = true;
+  if (params.has("seed")) $("title").querySelector(".sub").textContent = params.has("v") && +params.get("v") !== VERSION ? "This link is from an older version of the game, so the island has changed since." : `Somebody wants to show you ${named}. Go and get lost in it.`;
+  if (params.has("seed") || params.has("daily")) history.replaceState(null, "", location.pathname + (params.has("room") ? `?room=${params.get("room")}` : ""));
+  if (carry_?.do === "join" && carry_.code) ($("code").value = carry_.code), enter("join");
+  else if (["host", "solo"].includes(carry_?.do)) { const { do: kind, spot } = carry_; backdrop(first_()); enter(kind).then(() => { if (!spot || !link) return; if (kind === "solo") spawnAt(spot); toast(kind === "solo" ? "The game had stopped, so it started again by itself where you were." : "The game had stopped, so it started again by itself, with the same room code.", 5); }); }
+  else if (code.length === 5 && !named) invited(code); else backdrop(first_());
+}
 requestAnimationFrame(frame);
 window.game = { get mine() { return mine; }, get honey() { return honey; }, get race() { return race; }, get body() { return body; }, get world() { return world; }, get room() { return room; }, get link() { return link; }, get others() { return others; }, get snaps() { return snaps; }, get now() { return mineNow; }, get tucked() { return tucked; }, get carry() { return carry; }, get items() { return items; }, get friends() { return friends; }, get helping() { return helping; }, get col() { return col; }, get lessons() { return lessons; }, get rumours() { return rumours; }, get wisp() { return wisp; }, get busy() { return busy; }, get sky() { return sky; }, get fires() { return fires; }, get low() { return low; }, get area() { return near_; }, get emote() { return emote; }, get home() { return home; }, input, stage, look: (y, p) => ((camYaw = y), (camPitch = p), (lastLook = now)), warp: (s) => spawnAt(s), get cam() { return { camYaw, camDist: chase.dist.at, camPitch, blocked }; } };

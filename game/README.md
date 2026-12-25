@@ -133,6 +133,10 @@ In Tag, Sardines and the Race the menu has a number of computer players and a di
 
 Everything is placed by rules, and rules leave the odd thing in the air. `shared/seat.js` is the last look round a finished world: it turns each bridge across its river and makes it reach both banks, lays the logs round a fire on the ground, tips hollow logs with the hillside, and lowers or takes away rocks that hang from a mountain. It uses no random numbers and never moves land, buildings or loose things, so an island keeps its shape. `test/seat.test.js` checks it.
 
+## Starting quickly
+
+The menu opens before any world exists. An island grows quietly behind it, and the top right corner says which one. Choosing to play before it is ready shows the rest of the wait. Opening somebody's link asks their room which island it is on and grows that one instead, and joining a room stops any island that is no longer wanted.
+
 ## How it fits together
 
 | File | Job |
