@@ -11,6 +11,7 @@ import { kitList, piece, each } from "./pieces.js";
 import { leaning } from "./things.js";
 import { extras } from "./extras.js";
 import { furnish } from "./hideouts.js";
+import { seat } from "./seat.js";
 import { MOODS, FLORA, GRASS, settle, ropeAt, idx } from "./world.js";
 import { stream, Noise, clamp, mix, smooth } from "./num.js";
 const { sqrt, abs, max, min, floor, ceil, PI, hypot } = Math, cos = (a) => Math.fround(Math.cos(a)), sin = (a) => Math.fround(Math.sin(a)), TAU = 6.28318;
@@ -339,7 +340,7 @@ export function* growSky(seed, crew = null) {
   // The wind sets nobody down on somebody's barrel, in a tree, on a rope, or beside the fire's stones
   const lined = (x, z, y0, y1) => ropes.some((q) => { for (let i = 0; i <= 40; i++) { const p = ropeAt(q, i / 40); if (p.y > y0 && p.y < y1 && hypot(p.x - x, p.z - z) < 3) return true; } return false; });
   const tidy = havens.filter(({ x, z, to }) => !lined(x, z, 0, to.y + 8) && !lined((x + to.x) / 2, (z + to.z) / 2, to.y, to.y + 8) && !lined(to.x, to.z, to.y, to.y + 7) && ![...things, ...w.items].some((q) => far(q, to) < (q.k ? 3.2 : 1.7)) && !col.touches(to.x, to.y + 0.8, to.z, 0.72) && [2.5, 4.4, 6.2].every((y) => [0.05, 0.35, 0.7, 1].every((t) => !col.touches(to.x + (x - to.x) * t, to.y + y + t, to.z + (z - to.z) * t, 1)))); if (tidy.length > 20) havens.splice(0, havens.length, ...tidy);
-  w.vista = view(w); furnish(w, seed, havens.map((q) => q.to)); yield 1; return w;
+  w.vista = view(w); furnish(w, seed, havens.map((q) => q.to)); seat(w); yield 1; return w;
 }
 const bilinear = (f, x, z) => { x = clamp((x + HALF) / S, 0, N - 1.001); z = clamp((z + HALF) / S, 0, N - 1.001); const i = floor(x), j = floor(z), u = x - i, v = z - j, k = j * N + i; return (f[k] * (1 - u) + f[k + 1] * u) * (1 - v) + (f[k + N] * (1 - u) + f[k + N + 1] * u) * v; };
 function level(wet, x, z) { x = clamp((x + HALF) / S, 0, N - 1.001); z = clamp((z + HALF) / S, 0, N - 1.001); const i = floor(x), j = floor(z), k = j * N + i; let s = 0, m = 0; for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const v = wet[k + a + b * N]; if (v > 0.05) { const w = (1 - abs(x - i - a)) * (1 - abs(z - j - b)) + 1e-4; s += v * w; m += w; } } return m ? s / m : VOID * 9; }

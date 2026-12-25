@@ -129,6 +129,10 @@ Row across a lake, dive through hoops, run and climb from arch to arch, then rid
 
 In Tag, Sardines and the Race the menu has a number of computer players and a difficulty: easy, normal or tricky. Alone, the game brings enough of them by itself. Difficulty changes how fast they are, how early they notice you, how often they hide and lunge, and how long they take to find you. They live in `shared/bots.js`, walk with the same rules as everybody else, and run in the host's browser.
 
+## Setting things down
+
+Everything is placed by rules, and rules leave the odd thing in the air. `shared/seat.js` is the last look round a finished world: it turns each bridge across its river and makes it reach both banks, lays the logs round a fire on the ground, tips hollow logs with the hillside, and lowers or takes away rocks that hang from a mountain. It uses no random numbers and never moves land, buildings or loose things, so an island keeps its shape. `test/seat.test.js` checks it.
+
 ## How it fits together
 
 | File | Job |

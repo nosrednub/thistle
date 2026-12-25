@@ -6,6 +6,7 @@ import { Glow, HAZE } from "./carve.js";
 import { kitOf, HUES } from "./deepkinds.js";
 import { lodge } from "./things.js";
 import { furnish } from "./hideouts.js";
+import { seat } from "./seat.js";
 import { inside, ROLES } from "./deep.js";
 import { stream, clamp, mix, smooth } from "./num.js";
 const { sqrt, abs, max, min, floor, ceil, hypot, atan2, PI } = Math, cos = (a) => Math.fround(Math.cos(a)), sin = (a) => Math.fround(Math.sin(a)), TAU = Math.fround(PI * 2);
@@ -180,6 +181,7 @@ export function* settleIn(w, { seed, r, n, rock, roofOver, roadNear, lakes, spot
   const fire = gate.fire || gate; w.view = view(w, r, halls) || { ...w.spawns[0] };
   Object.assign(deep, { surprises, sorts: ways.map((q) => q.sort), stand: (x, z) => { const q = halls.reduce((a, b) => (flat(a, { x, z }) < flat(b, { x, z }) ? a : b)), p = q.fire || q, e = hearths.find((o) => flat(o, p) < 1)?.spots[0]; return e ? { x: e.x, y: e.y, z: e.z } : { x: q.x, y: height(q.x, q.z) + 0.1, z: q.z }; } });
   furnish(w, seed);
+  seat(w);
   yield 1; return w;
 }
 // For the first page: stand somebody where a sunbeam and a long view are behind them.

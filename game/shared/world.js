@@ -6,6 +6,7 @@ import { kitList, piece, each } from "./pieces.js";
 import { leaning } from "./things.js";
 import { furnish } from "./hideouts.js";
 import { extras } from "./extras.js";
+import { seat } from "./seat.js";
 import { realmOf, anyRealm, PREFIX } from "./realm.js";
 import { growSky } from "./sky.js";
 import { growDeep } from "./deep.js";
@@ -51,7 +52,8 @@ export const FLORA = {
 export const GRASS = { vale: 1, heath: 0.8, birch: 0.75, blossom: 0.85, deepwood: 0.42, coast: 0.85, marsh: 0.75, glen: 0.6, mesa: 0.18, peaks: 0.25 };
 
 // crew: helpers that make the heavy parts elsewhere (see pieces.js). Whoever gives one must answer a promise with what it brings.
-export function* growWorld(seed, crew = null) {
+// seated: false leaves out the last look round, for a test that compares
+export function* growWorld(seed, crew = null, seated = true) {
   seed = String(seed);
   const realm = realmOf(seed);
   if (realm === "sky") return yield* growSky(seed, crew);
@@ -193,6 +195,7 @@ export function* growWorld(seed, crew = null) {
   for (const q of [...starts, ...land.sites]) { w.home = q; w.spawns = gather(q); if (w.spawns.length === 8) break; }
   extras(w, seed, put, gather);
   furnish(w, seed);
+  if (seated) seat(w);
   yield 1;
   return w;
 }

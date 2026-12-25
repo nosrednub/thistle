@@ -328,7 +328,7 @@ const undergrowth = () => [
 
 // ---- Water ------------------------------------------------------------------------------------
 function waters(w) {
-  const pos = [], idx = [], id = new Map(), { h, wet } = w, L = (i, j) => { const k = j * N + i; if (wet[k] > 0.05) return wet[k]; let s = 0, n = 0; for (let b = -1; b < 2; b++) for (let a = -1; a < 2; a++) { const v = wet[min(N - 1, max(0, j + b)) * N + min(N - 1, max(0, i + a))]; if (v > 0.05) (s += v), n++; } return n ? s / n : 0; };
+  const pos = [], idx = [], id = new Map(), { h, wet } = w, L = (i, j) => { const k = j * N + i; if (wet[k] > 0.05) return wet[k]; let s = 0, n = 0; for (let b = -1; b < 2; b++) for (let a = -1; a < 2; a++) { const v = wet[min(N - 1, max(0, j + b)) * N + min(N - 1, max(0, i + a))]; if (v > 0.05) (s += v), n++; } return n ? min(s / n, h[k] > -0.5 ? h[k] - 0.06 : 9e9) : 0; }; // the edge is tucked into the bank
   const p = (i, j) => { const k = j * N + i; if (!id.has(k)) (id.set(k, pos.length / 3), pos.push(i * S - HALF, L(i, j), j * S - HALF)); return id.get(k); };
   for (let j = 1; j < N - 2; j++) for (let i = 1; i < N - 2; i++) { const k = j * N + i; let any = false; for (const q of [k, k + 1, k + N, k + N + 1]) if (wet[q] > 0.05 && h[q] < wet[q] + 0.02) any = true; if (!any) continue; const a = p(i, j), b = p(i + 1, j), c = p(i, j + 1), d = p(i + 1, j + 1); idx.push(a, c, b, d, b, c); }
   const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);

@@ -27,7 +27,7 @@ import { FRIENDS, HELP, friendsFor, thank, lead } from "./friends.js";
 import { within, lodge, shelter, leaning, lying, doorway, at as beside, facing, grips, hung, wardrobe, within_ as shutIn, before, niche, DRAUGHT, HEAVE, rolled, span, handy, bumps } from "./things.js";
 
 // Which rules this is. Islands have a VERSION of their own, so a change here never alters one.
-export const RULES = 15, NEAR = 150, GONE = 60;
+export const RULES = 16, NEAR = 150, GONE = 60;
 export const DEN = 12, SLIP = 60, FROST = 75, FIND_RANGE = 1.8, TAG_RANGE = 1.6, ARM_RANGE = 3.4;
 // Tag: how long the tagged stand as stone, how long the first of them does, and how near the scent fades out
 export const STONE = 15, LEAD = 10, CLOSE = 12;

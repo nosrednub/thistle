@@ -104,9 +104,14 @@ export class Collider {
   place(shape, x, y, z, yaw, s) { return { shape, x, y, z, yaw, s, sin: Math.sin(yaw), cos: Math.cos(yaw), r: shape.r * s, y0: y + shape.lo[1] * s, y1: y + shape.hi[1] * s }; }
   add(shape, x, y, z, yaw = 0, s = 1) {
     const q = this.place(shape, x, y, z, yaw, s); q.i = this.all.length; this.all.push(q);
-    for (let a = this.slot(x - q.r); a <= this.slot(x + q.r); a++) for (let b = this.slot(z - q.r); b <= this.slot(z + q.r); b++) this.cells[a * this.G + b].push(q);
+    this.put(q);
     return q;
   }
+  put(q) { for (let a = this.slot(q.x - q.r); a <= this.slot(q.x + q.r); a++) for (let b = this.slot(q.z - q.r); b <= this.slot(q.z + q.r); b++) this.cells[a * this.G + b].push(q); }
+  // Only while a world is being made: something fixed is taken away, set lower, or given another shape
+  remove(q) { for (let a = this.slot(q.x - q.r); a <= this.slot(q.x + q.r); a++) for (let b = this.slot(q.z - q.r); b <= this.slot(q.z + q.r); b++) { const l = this.cells[a * this.G + b], i = l.indexOf(q); if (i >= 0) l.splice(i, 1); } }
+  lower(q, d) { q.y -= d; q.y0 -= d; q.y1 -= d; }
+  reshape(q, shape, yaw = q.yaw) { this.remove(q); Object.assign(q, this.place(shape, q.x, q.y, q.z, yaw, q.s)); this.put(q); }
   // The same world with its own loose things in it. The still part is shared.
   fork() { const c = Object.assign(Object.create(Collider.prototype), this); c.movers = new Map(); c.mark = new Uint32Array(this.all.length); c.tick = 0; return c; }
   set(id, shape, x, y, z, yaw = 0, s = 1) { this.movers.set(id, this.place(shape, x, y, z, yaw, s)); }

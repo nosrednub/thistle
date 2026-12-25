@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { makeWorld, fingerprint, fitsLow, stream } from "../shared/world.js";
+import { makeWorld, growWorld, fingerprint, fitsLow, stream } from "../shared/world.js";
 import { createBody, step, DT } from "../shared/controller.js";
 import { Room } from "../shared/room.js";
 import { starfield } from "../shared/extras.js";
@@ -14,7 +14,9 @@ test("a sky name always grows the same islands, and another name grows others", 
   assert.equal(fingerprint(again), fingerprint(w)); assert.notEqual(fingerprint(world(seeds[1])), fingerprint(w));
   assert.ok(new Set(seeds.map((s) => world(s).land.lay)).size > 1, "laid out in different ways");
 });
-test("an ordinary island is untouched by all this", () => { const w = makeWorld("Amber"), old = (list) => list.filter((q) => !q.added), was = { ...w, things: old(w.things), items: old(w.items), spots: old(w.spots) }; assert.equal(fingerprint(was), 2659519143, "what hideouts.js adds comes on top"); assert.equal(w.sky, undefined); assert.equal(was.spots.length, 462); });
+test("an ordinary island is untouched by all this", () => { const grow = (seated) => { const g = growWorld("Amber", null, seated); let q; while (!(q = g.next()).done); return q.value; }, w = grow(false), sat = grow(true), old = (list) => list.filter((q) => !q.added), was = { ...w, things: old(w.things), items: old(w.items), spots: old(w.spots) }; assert.equal(fingerprint(was), 2659519143, "what hideouts.js adds comes on top"); assert.equal(w.sky, undefined); assert.equal(was.spots.length, 462);
+  // Setting things down moves none of them to another place
+  for (const k of ["things", "items", "hearths", "ropes", "updrafts"]) assert.deepEqual(sat[k].map((q) => [q.x, q.y, q.z]), w[k].map((q) => [q.x, q.y, q.z]), k); assert.deepEqual(sat.h, w.h); assert.ok(sat.spots.length >= w.spots.length - 6); });
 
 for (const seed of seeds) {
   test(`${seed}: many islands, with surprises, charms and places to rest`, () => {
