@@ -121,9 +121,13 @@ One player hides and everyone else looks. Whoever finds them hides there too, un
 
 A ring around the campfire. Whoever is "it" runs a little faster, and an arrow and the wisp lead them to the nearest runner until they are within twelve metres; then they have to look, because runners may hide. Get close and the arm reaches out by itself, and touching tags. Whoever is tagged is stone for fifteen seconds while the others get away, and then gives chase. The least time spent being it wins, and time as stone does not count.
 
+## The Race
+
+Row across a lake, dive through hoops, run and climb from arch to arch, then ride a tall wind up and glide to a campfire. Every island grows its own course from its own lakes, hills and winds (`shared/course.js`), so a course is as repeatable as the island. An orange line under the wisp says where the next gate is and how far. Hoops in the water and the air give a push. Most courses have a shortcut, and a robin knows it. After a long time without a gate, the use button offers the way back to the last one. When somebody is home, everybody else has 90 seconds left. Alone, three computer players race along, and your best time on that island is kept. The race needs a lake, so it is not on offer in the sky islands and deep caves.
+
 ## Computer players
 
-In Tag and Sardines the menu has a number of computer players and a difficulty: easy, normal or tricky. Alone, the game brings enough of them by itself. Difficulty changes how fast they are, how early they notice you, how often they hide and lunge, and how long they take to find you. They live in `shared/bots.js`, walk with the same rules as everybody else, and run in the host's browser.
+In Tag, Sardines and the Race the menu has a number of computer players and a difficulty: easy, normal or tricky. Alone, the game brings enough of them by itself. Difficulty changes how fast they are, how early they notice you, how often they hide and lunge, and how long they take to find you. They live in `shared/bots.js`, walk with the same rules as everybody else, and run in the host's browser.
 
 ## How it fits together
 

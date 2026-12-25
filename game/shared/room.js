@@ -11,6 +11,7 @@
 // Star hunt: twelve stars come down around a campfire. Alone it is a race against your best time.
 // Sardines: one hides, everyone looks, and whoever finds them squeezes in too.
 //
+// The Three Ways Race: row, dive, run, ride the wind and glide home. See race.js and course.js.
 // Honey Hush: creep past a sleeping bear and carry off its honey. See honey.js.
 //
 // Rounds follow on from each other wherever people happen to be. Nobody is moved unless they
@@ -20,12 +21,13 @@ import { starfield } from "./extras.js";
 import { under, vacant } from "./hideouts.js";
 import { who, height } from "./cast.js";
 import * as hush from "./honey.js";
+import * as race from "./race.js";
 import { Brain, SKILLS, NAMES } from "./bots.js";
 import { FRIENDS, HELP, friendsFor, thank, lead } from "./friends.js";
 import { within, lodge, shelter, leaning, lying, doorway, at as beside, facing, grips, hung, wardrobe, within_ as shutIn, before, niche, DRAUGHT, HEAVE, rolled, span, handy, bumps } from "./things.js";
 
 // Which rules this is. Islands have a VERSION of their own, so a change here never alters one.
-export const RULES = 14, NEAR = 150, GONE = 60;
+export const RULES = 15, NEAR = 150, GONE = 60;
 export const DEN = 12, SLIP = 60, FROST = 75, FIND_RANGE = 1.8, TAG_RANGE = 1.6, ARM_RANGE = 3.4;
 // Tag: how long the tagged stand as stone, how long the first of them does, and how near the scent fades out
 export const STONE = 15, LEAD = 10, CLOSE = 12;
@@ -38,8 +40,8 @@ const SEARCH = 0.8, SENSE = 3, CHEST = 0.7, PRINTS = 80, SIGHT = 190;
 export const CLUES = { few: [330, 45, 40, 45], some: [190, 26, 30, 20], many: [120, 15, 25, 10] };
 // Every game can be started alone: computer players make up the numbers. FILL is how many play in all when
 // the host leaves it to the referee, first for somebody alone and then for a group.
-export const MODES = { hide: 1, tag: 1, stars: 1, honey: 1, sardines: 1 };
-const FILL = { tag: [3, 2], sardines: [4, 3] };
+export const MODES = { hide: 1, tag: 1, stars: 1, honey: 1, sardines: 1, race: 1 };
+const FILL = { tag: [3, 2], sardines: [4, 3], race: [4, 4] };
 export const DEFAULTS = { bots: 0, skill: "normal", mode: "hide", hide: 120, seek: 0, tag: 240, even: false, clues: "some" };
 const STARS = 480, stand = (s) => ({ ...s, mode: "ground", h: 1.25 });
 export const CHARMS = { frost: ["Frost", "Ember"], echo: ["Echo", "Owl"], feather: ["Feather", "Gust"] };
@@ -50,7 +52,7 @@ export class Room {
   // grow(seed): a world, or a promise of one. daily: the same three critters for everyone.
   constructor(send, { seed = "Amber", world, grow = makeWorld, rng = Math.random, daily = false, before = null } = {}) {
     // Nobody writes to a computer player
-    Object.assign(this, { send: (id, m) => this.players.get(id)?.bot || send(id, m), brains: new Map(), pals: new Map(), rng, daily, grow, players: new Map(), phase: "lobby", time: 0, ends: Infinity, round: 0, snap: 0, slow: 0, host: null, ring: null, meet: null, stars: null, honey: null, used: new Set() });
+    Object.assign(this, { send: (id, m) => this.players.get(id)?.bot || send(id, m), brains: new Map(), pals: new Map(), rng, daily, grow, players: new Map(), phase: "lobby", time: 0, ends: Infinity, round: 0, snap: 0, slow: 0, host: null, ring: null, meet: null, stars: null, honey: null, race: null, used: new Set() });
     this.before = before; // the room this one carries on from, if its host has left: { settings, players }
     this.settings = { ...DEFAULTS, ...before?.settings, seed: String(seed) };
     this.enter(world || makeWorld(this.settings.seed));
@@ -98,7 +100,7 @@ export class Room {
     if (p.bot) return;
     this.send(p.id, { type: "you", honey: !!p.honey, shy: !!p.shy, stone: max(0, p.stone - this.time), kind: p.item == null ? null : this.items[p.item].kind, tucked: p.tucked, statue: this.plinth(p)?.id ?? null, acorns: p.acorns, ask: max(0, (p.cool.ask || 0) - this.time), charms: p.charms, slips: p.slips, slip: max(0, p.slip - this.time), frost: max(0, p.frost - this.time), den: p.den && this.phase === "seek" && p.role === "hider" ? p.den : null, x: p.s.x, y: p.s.y, z: p.s.z, yaw: p.s.yaw });
   }
-  fresh(kind = 0) { return { item: null, tucked: false, acorns: (!this.settings.even && who(kind).acorns) || 3, stars: 0, honey: false, shy: false, place: 0, odd: null, joined: false, charms: { frost: 1, echo: 0, feather: 0 }, slips: 1, slip: 0, frost: 0, den: null, pull: null, wary: 0, pulse: 1, last: null, found: {}, cool: {}, hidden: 0, foundBy: null, it: 0, stone: 0, lunge: 0, rumour: null, moved: this.time }; }
+  fresh(kind = 0) { return { item: null, tucked: false, acorns: (!this.settings.even && who(kind).acorns) || 3, stars: 0, honey: false, shy: false, place: 0, leg: 0, home: 0, from: 0, prev: null, odd: null, joined: false, charms: { frost: 1, echo: 0, feather: 0 }, slips: 1, slip: 0, frost: 0, den: null, pull: null, wary: 0, pulse: 1, last: null, found: {}, cool: {}, hidden: 0, foundBy: null, it: 0, stone: 0, lunge: 0, rumour: null, moved: this.time }; }
   // was: who they were in the room before this one, and where they stand
   join(id, name, look = 0, kind = 0, was = null) {
     if (this.humans().length >= 8) return this.send(id, { type: "full" });
@@ -106,18 +108,19 @@ export class Room {
     let color = 0;
     while (used.has(color)) color++;
     if (!this.players.size) this.host = id;
-    const s = this.beside(color), role = this.phase === "seek" ? "seeker" : this.phase === "hide" ? (this.squash ? "seeker" : "hider") : this.phase === "tag" ? "runner" : this.phase === "stars" ? "hunter" : this.phase === "honey" ? "sneak" : "free";
+    const s = this.beside(color), role = this.phase === "seek" ? "seeker" : this.phase === "hide" ? (this.squash ? "seeker" : "hider") : this.phase === "tag" ? "runner" : this.phase === "stars" ? "hunter" : this.phase === "honey" ? "sneak" : this.phase === "race" ? "racer" : "free";
     const old = was && this.before?.players.find((p) => p.id === was.id), stay = old && this.phase === "lobby" && was.seed === this.settings.seed && was.at;
     const at = this.phase === "tag" ? this.ringSpawns()[color % 8] : stay ? { x: num(stay.x, -600, 600, s.x), y: num(stay.y, -300, 600, s.y), z: num(stay.z, -600, 600, s.z), yaw: num(stay.yaw, -7, 7, 0) } : s; kind = num(kind | 0, 0, 20, 0);
     this.players.set(id, { id, name: String(name || "Wanderer").replace(/[^\p{L}\p{N} _.-]/gu, "").slice(0, 16) || "Wanderer", color, look: num(look | 0, 0, 20, 0), kind, score: old?.score || 0, n: 0, ...this.fresh(kind), role, s: stand(at) });
     const p = this.players.get(id);
     if (role === "seeker") p.charms = { frost: 0, echo: 0, feather: 0 };
+    if (role === "racer") { race.line(this, p, color); return this.greet(p, { x: p.s.x, y: p.s.y, z: p.s.z, yaw: p.s.yaw, way: true }); }
     this.greet(p, at, !!stay);
   }
   greet(p, at, back = false) {
     this.send(p.id, { type: "welcome", id: p.id, seed: this.phase === "load" ? this.coming : this.settings.seed, print: this.phase === "load" ? null : this.print, spawn: at, back });
     if (this.phase === "load") this.waiting.add(p.id);
-    else { this.send(p.id, this.things()); this.send(p.id, { type: "charms", on: this.charms() }); this.send(p.id, this.zoo()); if (this.stars) this.send(p.id, this.sky()); if (this.honey) this.send(p.id, hush.show(this.honey)); this.you(p); if (this.phase === "seek") this.spread(); }
+    else { this.send(p.id, this.things()); this.send(p.id, { type: "charms", on: this.charms() }); this.send(p.id, this.zoo()); if (this.stars) this.send(p.id, this.sky()); if (this.honey) this.send(p.id, hush.show(this.honey)); if (this.race) this.send(p.id, race.show(this, p)); this.you(p); if (this.phase === "seek") this.spread(); }
     this.roster();
   }
   // A link that drops is usually back within seconds. Keep their place until it is clear it will not be.
@@ -141,7 +144,7 @@ export class Room {
   // ---- Worlds --------------------------------------------------------------------------
   // A different world. Everybody grows their own copy; the game goes on once all have it.
   change(seed, then = null) {
-    this.phase = "load"; this.ends = Infinity; this.ring = null; this.stars = null; this.honey = null; this.then = then;
+    this.phase = "load"; this.ends = Infinity; this.ring = null; this.stars = null; this.honey = null; this.race = null; this.then = then;
     this.coming = String(seed).slice(0, 24);
     for (const p of [...this.players.values()]) p.bot ? this.players.delete(p.id) : (p.role = "free");
     this.waiting = new Set([...this.players.keys()]); this.late = this.time + 90; this.next = null;
@@ -168,34 +171,37 @@ export class Room {
     this.round++;
     this.clean(); this.gathering(); this.company();
     const all = [...this.players.values()];
-    const { mode } = this.settings, tag = mode === "tag" && all.length > 1, stars = mode === "stars", honey = mode === "honey", squash = (this.squash = mode === "sardines" && all.length > 2);
-    if (tag || honey) all.forEach((p) => this.letGo(p));
+    const { mode } = this.settings, tag = mode === "tag" && all.length > 1, stars = mode === "stars", honey = mode === "honey", racing = mode === "race", squash = (this.squash = mode === "sardines" && all.length > 2);
+    if (tag || honey || racing) all.forEach((p) => { this.letGo(p); if (racing) (p.tucked = false), this.you(p); });
     this.ring = tag ? this.pitch() : null;
     this.stars = stars ? starfield(this.world, this.meet).map((q) => ({ ...q, by: null })) : null;
     this.honey = honey ? hush.lay(this) : null; if (honey && !this.honey) return void this.send(this.host, { type: "event", kind: "nolair" });
+    this.race = racing ? race.lay(this) : null; if (racing && !this.race) { for (const p of all) if (p.npc) this.players.delete(p.id); return void this.send(this.host, { type: "event", kind: "nocourse" }); }
     // Only those who are far from the others are brought along. A daily search always sets out from home.
     const spawns = {}, ring = tag ? this.ringSpawns() : null, bring = (p) => (p.npc || this.daily ? true : tag ? flat(p.s, this.ring) > this.ring.r - 2 : all.length > 1 && flat(p.s, this.meet) > NEAR);
-    all.forEach((p, i) => { if (!bring(p)) return; this.letGo(p); const at = this.daily ? this.world.spawns[i % this.world.spawns.length] : tag ? ring[i % ring.length] : this.beside(i); p.s = stand(at); p.moved = this.time; spawns[p.id] = at; });
+    if (!racing) all.forEach((p, i) => { if (!bring(p)) return; this.letGo(p); const at = this.daily ? this.world.spawns[i % this.world.spawns.length] : tag ? ring[i % ring.length] : this.beside(i); p.s = stand(at); p.moved = this.time; spawns[p.id] = at; });
     // Whoever has waited longest seeks next.
     const first = [...all].sort((a, b) => (a.sought || 0) - (b.sought || 0))[0];
     first.sought = this.round;
-    all.forEach((p) => Object.assign(p, this.fresh(p.kind), { item: p.item, role: stars ? "hunter" : honey ? "sneak" : p === first ? (tag ? "it" : squash ? "hider" : "seeker") : tag ? "runner" : squash ? "seeker" : "hider" }, p.s.mode === "climb" ? null : { s: { ...p.s, h: 1.25 } }));
+    all.forEach((p) => Object.assign(p, this.fresh(p.kind), { item: p.item, role: stars ? "hunter" : honey ? "sneak" : racing ? "racer" : p === first ? (tag ? "it" : squash ? "hider" : "seeker") : tag ? "runner" : squash ? "seeker" : "hider" }, p.s.mode === "climb" ? null : { s: { ...p.s, h: 1.25 } }));
     for (const p of this.list("seeker")) p.charms = { frost: 0, echo: 0, feather: 0 };
-    this.phase = tag ? "tag" : stars ? "stars" : honey ? "honey" : "hide"; if (squash) first.slips = 0;
+    this.phase = tag ? "tag" : stars ? "stars" : honey ? "honey" : racing ? "race" : "hide"; if (racing) all.forEach((p, i) => { race.line(this, p, i); spawns[p.id] = { x: p.s.x, y: p.s.y, z: p.s.z, yaw: p.s.yaw, way: true }; }); if (squash) first.slips = 0;
     this.began = this.time;
-    this.ends = this.time + (tag ? this.settings.tag : stars ? STARS : honey ? hush.HONEY.time : this.settings.hide);
+    this.ends = this.time + (tag ? this.settings.tag : stars ? STARS : honey ? hush.HONEY.time : racing ? race.RACE.count + race.RACE.time : this.settings.hide);
     if (honey) this.players.set("bear", { ...this.fresh(), n: 0, id: "bear", bot: true, name: "Old Bramble", color: 7, look: 0, kind: 3, role: "bear", score: 0, s: hush.bear(this.honey) });
     if (tag) first.stone = this.time + LEAD;
-    else if (all.length === 1 && !stars && !honey) this.practice();
+    else if (all.length === 1 && !stars && !honey && !racing) this.practice();
     if (squash && first.npc) this.stow(first);
     for (const p of all) if (p.npc) this.brains.set(p.id, new Brain(this, p, this.settings.skill)), p.role === "it" && (this.pals.get(p.id).sought = this.round);
-    this.tape = { who: [...this.players.values()].map(({ id, name, color }) => ({ id, name, color })), f: [], ev: [], t0: this.time, every: max(1, ((tag ? this.settings.tag : stars || honey ? STARS : this.settings.hide + (this.settings.seek || 900)) / 400)) };
+    this.tape = { who: [...this.players.values()].map(({ id, name, color }) => ({ id, name, color })), f: [], ev: [], t0: this.time, every: max(1, ((tag ? this.settings.tag : stars || honey ? STARS : racing ? race.RACE.time : this.settings.hide + (this.settings.seek || 900)) / 400)) };
     this.all({ type: "start", mode: this.settings.mode, spawns });
-    this.all(this.things()); if (stars) this.all(this.sky()); if (honey) this.all(hush.show(this.honey));
+    this.all(this.things()); if (stars) this.all(this.sky()); if (honey) this.all(hush.show(this.honey)); if (racing) this.all(race.show(this)), this.guides();
     this.all({ type: "charms", on: this.charms() });
     all.forEach((p) => this.you(p));
     this.roster();
   }
+  // Something small sits where the short way of the race begins
+  guides() { const g = this.race.guide; this.friends = g ? [{ id: 0, kind: "robin", x: g.x, y: g.y, z: g.z, yaw: 0, state: "sing", t: 0 }] : []; this.all(this.zoo()); }
   // Computer players, for games that need more people than there are
   company() {
     const { mode, bots } = this.settings, n = this.humans().length, fill = FILL[mode]; if (!fill) return;
@@ -253,18 +259,18 @@ export class Room {
   finish(why, side = null) {
     const took = this.phase === "hide" ? 0 : this.time - this.began, tag = this.phase === "tag";
     if (side === "hiders") for (const p of this.list("hider")) p.score += 3;
-    const stars = this.phase === "stars", honey = this.phase === "honey", squash = this.squash && !tag && !stars && !honey, fire = this.meet.id; this.gathering();
-    this.phase = "results";
+    const stars = this.phase === "stars", honey = this.phase === "honey", racing = this.phase === "race", squash = this.squash && !tag && !stars && !honey && !racing, run = this.race, of = run ? run.gates.length : 0, fire = this.meet.id; this.race = null; if (racing) (this.friends = []), this.all(this.zoo());
+    this.phase = "results"; if (racing) race.tidy(this); this.gathering();
     this.ends = this.time + 90;
-    this.all({ type: "results", why, side, took, tag, stars: stars ? this.stars.length : 0, honey: honey ? this.honey.total : 0, squash, fire, seed: this.settings.seed, daily: this.daily, players: [...this.players.values()].filter((p) => p.role !== "bear").map((p) => ({ id: p.id, name: p.name, color: p.color, role: p.role, foundBy: p.foundBy, lasted: round(p.hidden), near: p.near || 0, it: round(p.it || 0), stars: p.stars, place: p.place, where: p.where || null, at: p.role === "hider" ? [round(p.s.x), round(p.s.z)] : null })) });
+    this.all({ type: "results", why, side, took, tag, stars: stars ? this.stars.length : 0, honey: honey ? this.honey.total : 0, race: of, squash, fire, seed: this.settings.seed, daily: this.daily, players: [...this.players.values()].filter((p) => p.role !== "bear").map((p) => ({ id: p.id, name: p.name, color: p.color, role: p.role, foundBy: p.foundBy, lasted: round(p.hidden), near: p.near || 0, it: round(p.it || 0), stars: p.stars, place: p.place, leg: p.leg, home: round(p.home * 10) / 10, where: p.where || null, at: p.role === "hider" ? [round(p.s.x), round(p.s.z)] : null })) });
     // The replay goes out in pieces: one message may not be larger than about 16 KB.
-    const { who, f, ev, every } = this.tape, size = 80, of = max(1, Math.ceil(f.length / size));
-    for (let i = 0; i < of; i++) this.all({ type: "replay", part: i, of, f: f.slice(i * size, (i + 1) * size), ...(i ? null : { who, ev, every }) });
+    const { who, f, ev, every } = this.tape, size = 80, parts = max(1, Math.ceil(f.length / size));
+    for (let i = 0; i < parts; i++) this.all({ type: "replay", part: i, of: parts, f: f.slice(i * size, (i + 1) * size), ...(i ? null : { who, ev, every }) });
     this.roster();
   }
   // Nothing is under way. Nobody is moved.
   lobby() {
-    this.phase = "lobby"; this.ends = Infinity; this.ring = null; this.stars = null; this.honey = null; this.squash = false;
+    this.phase = "lobby"; this.ends = Infinity; this.ring = null; this.stars = null; this.honey = null; this.race = null; this.squash = false; race.tidy(this);
     for (const p of [...this.players.values()]) if (p.bot) this.players.delete(p.id); else p.role = "free";
     this.clean(); this.gathering();
     this.all(this.things()); this.all(this.zoo());
@@ -304,6 +310,7 @@ export class Room {
     const idle = this.phase === "lobby" || this.phase === "results";
     // From one campfire to another, between rounds only
     // Wedged somewhere with no way out: back to the nearest campfire, once a minute at most.
+    if (m.type === "unstick" && this.phase === "race") { if ((p.cool.stuck || 0) > this.time || p.home || this.time < this.race.go) return; p.cool.stuck = this.time + race.RACE.back; return race.rescue(this, p); }
     if (m.type === "unstick" && this.phase !== "load" && !this.away(p)) {
       if ((p.cool.stuck || 0) > this.time) return void this.send(p.id, { type: "event", kind: "wait", left: Math.ceil(p.cool.stuck - this.time) });
       p.cool.stuck = this.time + 60; const h = [...this.world.hearths].sort((a, b) => far(a, p.s) - far(b, p.s))[0]; this.letGo(p); p.tucked = false; this.you(p); return this.place(p, h.spots.find((s) => this.humans().every((o) => o === p || flat(o.s, s) > 0.8)) || h.spots[0]);
@@ -328,6 +335,7 @@ export class Room {
     }
     if (m.type === "door" && p.role !== "found" && this.phase !== "load" && !this.away(p)) return this.swing(p, m.id, m.shut === true);
     if (m.type === "roll" && p.role !== "found" && this.phase !== "load" && !this.away(p)) return this.shove(p, m.id, m.dir);
+    if (this.phase === "race") return void (m.type === "lift" ? this.lift(p) : m.type === "drop" && this.setDown(p));
     if (p.role === "found" || this.phase === "load" || ["tag", "stars", "honey"].includes(this.phase) || this.away(p)) return void (m.type === "lunge" && p.role === "it" && (p.lunge = this.time + 0.4));
     if (m.type === "lift") return this.lift(p);
     if (m.type === "drop") return this.setDown(p);
@@ -420,7 +428,7 @@ export class Room {
   }
   lift(p) {
     if (p.item != null || p.s.mode === "climb" || p.s.mode === "zip") return;
-    const q = within(p.s, this.items);
+    const q = within(p.s, this.items, this.phase === "race" ? "boat" : null);
     if (!q || !this.near(p.s, q)) return this.cannot(p, "lift");
     p.tucked = false; q.by = p.id; p.item = q.id;
     if (q.kind === "boat") p.s = { ...p.s, x: q.x, z: q.z, yaw: q.yaw, y: q.y + 0.45, mode: "row", vx: 0, vy: 0, vz: 0 };
@@ -457,7 +465,7 @@ export class Room {
     const up = kind === "ladder" && leaning(this.world.col, s); if (up) return up;
     const at = this.clearing(p); return at && kind === "ladder" ? lying(this.world.col, at) : at;
   }
-  leaveIt(p, q, at) { Object.assign(q, at, { by: null }); p.item = null; p.tucked = false; lodge(this.world, this.col, q); this.loose(q); }
+  leaveIt(p, q, at) { Object.assign(q, at, { by: q.race && !race.rowing(this, p) ? "moor" : null }); p.item = null; p.tucked = false; lodge(this.world, this.col, q); this.loose(q); }
   letGo(p) { if (p.item == null) return; this.leaveIt(p, this.items[p.item], this.rest(p) || { x: p.s.x, y: p.s.y, z: p.s.z, yaw: p.s.yaw, ...(this.items[p.item].kind === "ladder" ? { tilt: PI / 2 } : null) }); this.settle(); }
   // Anything whose support has gone comes down.
   settle() {
@@ -701,6 +709,7 @@ export class Room {
       else if (this.phase === "seek") { const n = this.list("hider").length; this.finish(n > 1 ? `Time! ${n} hiders were never found` : `Time! ${this.list("hider")[0]?.name || "One hider"} was never found`, "hiders"); }
       else if (this.phase === "tag") { const best = [...this.players.values()].sort((a, b) => a.it - b.it)[0]; best.score += 3; this.finish(`${best.name} was "it" the least`, best.id); }
       else if (this.phase === "honey") this.finish(this.humans().length > 1 ? hush.most(this.humans()) : "Time! The bear is up for its breakfast");
+      else if (this.phase === "race") this.finish(race.verdict(this));
       else if (this.phase === "stars") this.finish(this.humans().length > 1 ? this.most() : "Time! The stars have faded");
       else if (this.phase === "results") this.lobby();
     }
@@ -711,6 +720,7 @@ export class Room {
     if (this.phase === "tag") for (const p of this.list("it")) this.chase(p, dt);
     if (this.phase === "stars") for (const p of this.humans()) if (this.phase === "stars") this.hunt(p);
     if (this.phase === "honey") hush.tick(this, dt);
+    if (this.phase === "race") race.tick(this, dt);
     if (this.phase === "seek") {
       const [from, to, every] = this.clue(), total = this.humans().length < 2 ? 420 : this.settings.seek || 900, u = min(1, (this.time - this.began) / (total * 0.75));
       let news = false;
@@ -728,12 +738,12 @@ export class Room {
         if (this.phase === "seek" && (p.pulse -= dt) <= 0) (p.pulse = SENSE), this.sense(p);
       }
     }
-    if (!["tag", "stars", "honey"].includes(this.phase)) for (const p of this.players.values()) if (!p.bot && !p.tucked && !this.away(p)) { this.stir(p); if (this.phase === "hide" || this.phase === "seek") this.gather(p); this.trace(p); }
+    if (!["tag", "stars", "honey", "race"].includes(this.phase)) for (const p of this.players.values()) if (!p.bot && !p.tucked && !this.away(p)) { this.stir(p); if (this.phase === "hide" || this.phase === "seek") this.gather(p); this.trace(p); }
     if (this.due.length) { for (const q of this.due.filter((q) => q.t <= this.time)) this.noise(q.at, "acorn", 55, null); this.due = this.due.filter((q) => q.t > this.time); }
     if ((this.slow -= dt) <= 0) {
       this.slow = 0.25; this.tell();
       if (this.phase === "tag") for (const p of this.list("it")) { const q = !p.bot && p.stone <= this.time && this.scent(p); if (q) this.send(p.id, q); }
-      if (["hide", "seek", "tag", "stars", "honey"].includes(this.phase) && this.time - this.tape.t0 >= this.tape.f.length * this.tape.every)
+      if (["hide", "seek", "tag", "stars", "honey", "race"].includes(this.phase) && this.time - this.tape.t0 >= this.tape.f.length * this.tape.every)
         this.tape.f.push(this.tape.who.map(({ id }) => { const p = this.players.get(id); return p ? [round(p.s.x), round(p.s.z), p.role === "seeker" || p.role === "it" ? 1 : p.role === "found" ? 2 : 0] : 0; }));
     }
     this.snap -= dt;

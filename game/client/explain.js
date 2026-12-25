@@ -13,6 +13,8 @@ const MARKS = {
   ring: [svg('<circle cx="12" cy="12" r="9.5" fill="#ffcf5a44" stroke="#e0a93a" stroke-width="3"/>'), "The edge of the game", "Nobody can leave it while you play Tag."],
   lair: [svg('<circle cx="12" cy="12" r="9.5" fill="#ffb52e44" stroke="#d98a10" stroke-width="3"/>'), "The sleeping bear", "Its honey is in the middle. Carry pots out past the edge."],
   stars: [svg('<path d="m12 2 3 7 7 .6-5.4 4.8 1.7 7.2L12 17.7 5.7 21.6l1.7-7.200L2 9.600 9 9Z" fill="#ffcf4a" stroke="#7a4a10" stroke-width="1.6"/>'), "A star", "Touch it to take it."],
+  course: [svg('<path d="M3 20C8 8 14 20 21 5" fill="none" stroke="#fff8e6" stroke-width="5"/><path d="M3 20C8 8 14 20 21 5" fill="none" stroke="#c8553d" stroke-width="2.4" stroke-dasharray="4 3"/>'), "The race", "The dots are the gates still to come, and the biggest is next. The dashes are one way on foot. Any other way counts too."],
+  bird: [PAW("#f2b632"), "A robin", "It sings where a short cut begins."],
   friend: [PAW("#3f8a4c"), "An animal in trouble", "Seekers can help it, and it will help them look."],
   guide: [PAW("#f2b632"), "An animal showing the way", "It is heading for somewhere near a hider. Follow it."],
   birds: [svg('<circle cx="12" cy="12" r="8.5" fill="#fff" stroke="#1d2a2c" stroke-width="2"/>'), "Birds", "Somebody left their den here, moments ago."],
@@ -25,7 +27,7 @@ const MARKS = {
 const row = (k) => { const [i, name, what] = MARKS[k]; return `<dt>${i}</dt><dd><b>${name}</b>${what}</dd>`; };
 // Only what is on the map this moment.
 export function key(o, hiding) {
-  const has = [[1, "you"], [o.people.length > 1, "others"], [o.rumours.length, hiding ? "mine" : "area"], [o.den, "den"], [o.ring && !o.ring.lair, "ring"], [o.ring?.lair, "lair"], [o.stars.length, "stars"], [o.friends.some((q) => !q.free), "friend"], [o.friends.some((q) => q.free), "guide"], [o.birds.length, "birds"], [o.pin, "pin"], [o.fires.some((f) => f.found || f.meet), "fire"], [o.fires.some((f) => !f.found && !f.meet), "cold"], [1, "rope"], [1, "wind"]];
+  const has = [[1, "you"], [o.people.length > 1, "others"], [o.rumours.length, hiding ? "mine" : "area"], [o.den, "den"], [o.ring && !o.ring.lair, "ring"], [o.ring?.lair, "lair"], [o.stars.length, "stars"], [o.friends.some((q) => !q.free), "friend"], [o.course, "course"], [o.friends.some((q) => q.bird), "bird"], [o.friends.some((q) => q.free && !q.bird), "guide"], [o.birds.length, "birds"], [o.pin, "pin"], [o.fires.some((f) => f.found || f.meet), "fire"], [o.fires.some((f) => !f.found && !f.meet), "cold"], [1, "rope"], [1, "wind"]];
   return has.filter(([a]) => a).map(([, k]) => row(k)).join("");
 }
 const bars = '<span class="bars"><i style="background:#ffd66b"></i><i style="background:#ffb04e"></i><i style="background:#ff8a3c"></i><i></i><i></i></span>';
@@ -58,6 +60,10 @@ const FIRST = [
   ["rolls", (s) => s.rolls, "Round stones roll. Lean on one to push it along. Behind it is a hollow: step in, roll the stone across and you are hidden. Anybody can always push it aside again."],
   ["shut", (s) => s.shut, "You can see out between the slats, and nobody can see you. If somebody pulls at the door you hold it shut for three seconds, and they will know. Walk to step out."],
   ["birds", (s) => s.seeking && s.birds, "Birds fly up when somebody leaves their den. The place is marked on your map for a short while."],
+  ["race1", (s) => s.race === "row", "Follow the arrow and pass every gate in order. Each gate fills your strength and breath, and if you get stuck you come back to the last one you passed."],
+  ["race2", (s) => s.race === "land", "Only the gates count, not the way between them. Climb, take a rope or ride the wind if it is quicker."],
+  ["race3", (s) => s.guide, "A robin is singing close by. It sits where a short cut begins: a gust of wind or a rope."],
+  ["race4", (s) => s.hoop, "Hoops in the air are a bonus. Each one gives you a burst of speed and some strength back."],
   ["tired", (s) => s.tired, "The bar is red because you are worn out. Stand on firm ground until it fills up."],
   ["strength", (s) => s.strength < 0.7, "The green bar is your strength. Climbing and gliding use it up, and it comes back on firm ground."],
   ["it", (s) => s.tag && s.it, "The arrow under the clock leads you to the nearest runner. Get close and you reach out by yourself. {use} throws you forward for a longer reach."],

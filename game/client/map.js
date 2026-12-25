@@ -54,6 +54,7 @@ export class Chart {
     if (o.ring) disc(o.ring.x, o.ring.z, o.ring.r * k, "#ffcf5a22", "#c8662a", 3);
     for (const q of o.rumours || []) (disc(q.x, q.z, q.r * k, "#ff8a3c24", "#fff8e6aa", 5), disc(q.x, q.z, q.r * k, null, "#f0701c", 2.8));
     if (o.den) disc(o.den.x, o.den.z, max(3 * u, 12 * k), "#8fd8c844", "#2f8c80", 2);
+    if (o.course) { const line = (c, w, d) => { g.strokeStyle = c; g.lineWidth = w * u; g.setLineDash(d); g.beginPath(); o.course.trail.forEach(([x, z], i) => g[i ? "lineTo" : "moveTo"](X(x), Z(z))); g.stroke(); g.setLineDash([]); }; line("#fff8e6bb", 5, []); line("#c8553d", 2.4, [6 * u, 4 * u]); for (const q of [...o.course.gates].reverse()) disc(q.x, q.z, (q.next ? 9 : 5) * u, q.next ? "#ffcf4a" : "#c8553d", "#fff8e6", 2); }
     if (o.names) for (const q of o.rumours || []) if (q.r * k > 52 * u) fit(q.text, X(q.x), Z(q.z) - q.r * k + 20 * u, 13.5, "#a33c0c", undefined, "700");
     if (o.names) {
       for (const q of o.fires || []) if (q.meet) fit(q.name, X(q.x), Z(q.z) + 24 * u, 12, "#7a3512", undefined, "700");
@@ -90,7 +91,7 @@ export class Replay {
     const now = min(1, this.t) * last, i0 = Math.floor(now), people = [], trails = [], rings = []; let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
     for (const row of this.f) for (const q of row) if (q) (x0 = min(x0, q[0])), (x1 = max(x1, q[0])), (z0 = min(z0, q[1])), (z1 = max(z1, q[1]));
     who.forEach((p, k) => { const a = this.f[i0][k], b = this.f[min(last, i0 + 1)][k] || a, color = coat(p.color).scarf; if (!a) return; const u = now % 1, x = a[0] + (b[0] - a[0]) * u, z = a[1] + (b[1] - a[1]) * u; trails.push({ color, pts: [...this.f.slice(max(0, i0 - 60), i0 + 1).map((r) => r[k]).filter(Boolean), [x, z]] }); people.push({ x, z, color, big: a[2] === 1, dim: a[2] === 2, name: a[2] === 1 ? `${p.name} (${ring ? "it" : "seeking"})` : p.name }); });
-    for (const [t, kind, x, z] of ev) { const age = ((now - t) / max(1, last)) * LEN; if (age >= 0 && age < 1.8) rings.push({ x, z, r: 12 + age * 18, a: 1 - age / 1.8, color: "#cf4a2c", text: { found: "Found!", near: "So close!", birds: "Birds!", tag: "Tagged!", star: "Star!" }[kind] || kind }); }
+    for (const [t, kind, x, z] of ev) { const age = ((now - t) / max(1, last)) * LEN; if (age >= 0 && age < 1.8) rings.push({ x, z, r: 12 + age * 18, a: 1 - age / 1.8, color: "#cf4a2c", text: { found: "Found!", near: "So close!", birds: "Birds!", tag: "Tagged!", star: "Star!", wind: "Up!", home: "Home!" }[kind] || kind }); }
     chart.draw(this.c.getContext("2d"), 640, 640, { x: (x0 + x1) / 2, z: (z0 + z1) / 2, m: max(150, (x1 - x0) * 1.3, (z1 - z0) * 1.3) }, { people, trails, rings, ring, names: true, unit: 1.3 });
   }
 }
