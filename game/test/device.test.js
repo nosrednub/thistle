@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rank, aged, TIERS, Pace } from "../client/device.js";
+import { rank, aged, TIERS, Pace, begin } from "../client/device.js";
 import { brand, sticks, merge, ACTIONS, KEYS, PAD, BUTTONS } from "../client/input.js";
 import { scriptIn } from "../client/fresh.js";
 test("a first guess that suits the device", () => {
@@ -21,7 +21,7 @@ for (const n of Object.values(BUTTONS)) assert.equal(n.length, 16);
 function play(cost, { hz = 60, level = 2, dpr = 2, time = 60, uneven = 0, hitch = 0, hzAt = null } = {}) {
   const make = (l, at, want) => new Pace({ scale: TIERS[l].scale, dpr, at, drop: l > 0, want }), log = { drops: [], holds: 0, scales: 0 }; let p = make(level), say, t = 0, i = 0;
   while (t < time) {
-    const every = 1 / (hzAt?.(t) || hz), need = say === "hold" ? 0.001 : cost(p.scale, level) * (1 + uneven * Math.sin(i * 1.7)); let dt = Math.ceil(need / every - 0.02) * every; i++; if (hitch && i % hitch === 0) dt = 0.15;
+    const every = 1 / (hzAt?.(t) || hz), need = say === "hold" || say === "skip" ? 0.001 : cost(p.scale, level) * (1 + uneven * Math.sin(i * 1.7)); let dt = Math.ceil(need / every - 0.02) * every; i++; if (hitch && i % hitch === 0) dt = 0.15;
     t += dt; say = p.frame(dt); if (say === "hold") log.holds++; if (say === "scale") log.scales++; if (say === "drop") { level--; log.drops.push(t); p = make(level, p.scale, p.want); }
   }
   return { level, scale: p.scale, want: p.want, ...log };
@@ -38,6 +38,15 @@ test("a weak device gets a plainer picture soon, and a strong one is left alone"
   const odd = play(() => 0.008, { hitch: 200 }); assert.deepEqual([odd.level, odd.scale], [2, 1.5], "a hitch now and then changes nothing");
   const burst = new Pace({ scale: [0.8, 1.5], dpr: 2, drop: true }); let drop = false; for (let i = 0; i < 4000; i++) drop ||= burst.frame(i > 500 && i < 640 ? 0.034 : 1 / 60) === "drop"; assert.ok(!drop, "nor do two bad seconds"); assert.ok(burst.scale > 1.45, "sharp again afterwards");
 });
+test("an even beat: late pictures now and then are noticed, though the average is fine", () => {
+  const p = new Pace({ scale: [0.8, 1.5], dpr: 2 }); let n = 0; for (let i = 0; i < 1200; i++) if (p.frame(p.scale > 1.2 && i % 8 === 0 ? 2 / 60 : 1 / 60) === "scale") n++; assert.ok(p.scale <= 1.2 && p.scale > 1, "sharpness " + p.scale); assert.ok(n < 4);
+  for (let i = 0; i < 60 * 100; i++) if (p.frame(p.scale > 1.24 && i % 8 === 0 ? 2 / 60 : 1 / 60) === "scale") n++; assert.ok(n < 7, n + " changes: what was too much is not tried again and again");
+});
+test("a screen of 120 a second that cannot keep it up gets a steady 60", () => {
+  const run = (f) => { const p = new Pace({ scale: [0.8, 1.5], dpr: 2 }), l = []; let t = 0, was = 0; for (let i = 0; i < 1200; i++) { const dt = p.half ? 1 / 120 : f(i); t += dt; const say = p.frame(dt); if (say !== "skip" && say !== "hold") l.push(t - was), (was = t); } return { p, l: l.slice(-300) }; };
+  const bad = run((i) => (i % 3 ? 1 / 120 : 1 / 60)); assert.ok(bad.p.half); assert.ok(bad.l.every((d) => Math.abs(d - 1 / 60) < 1e-6)); assert.equal(bad.p.scale, 1.5); assert.ok(!run(() => 1 / 120).p.half, "left alone when it can");
+});
+test("a very large screen starts with fewer points", () => { assert.equal(begin(2, 1440, 900), 1.5); assert.ok(begin(2, 3008, 1560) < 1.2); assert.equal(begin(1, 1112, 834), 1.15); });
 test("a device on the edge settles and does not flicker between two pictures", () => {
   const r = play((s, l) => 0.0075 * (l + 1) * 0.55 + 0.008 * s * s, { time: 600, uneven: 0.08 }); assert.ok(r.level >= 1 && r.drops.length <= 1); assert.ok(r.scales < 30, r.scales + " changes of sharpness in ten minutes");
 });

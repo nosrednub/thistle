@@ -145,7 +145,8 @@ In Tag and Sardines the menu has a number of computer players and a difficulty: 
 | `client/view.js` | Land, foliage, grass, water, sky, light and the film grade |
 | `client/surface.js`, `paint.js` | Bark, thatch, turf and the rest, painted in code, and a solid block of rock that boulders are cut from. `/dev/skins.html` shows them |
 | `client/device.js` | The three levels of picture, and a first guess at which suits the device |
-| `client/main.js`, `input.js`, `controls.js`, `sound.js` | Camera, interface, controls, audio |
+| `client/main.js`, `input.js`, `controls.js`, `sound.js` | Interface, controls, audio |
+| `client/chase.js` | The camera that follows you. Everything in it is on a soft spring; `test/camera.test.js` counts the jolts |
 | `client/map.js`, `lessons.js`, `looks.js` | The map and replay, the tutorial, hats and characters |
 | `client/explain.js` | What every mark on the map and screen means |
 

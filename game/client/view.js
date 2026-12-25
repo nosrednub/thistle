@@ -5,7 +5,7 @@ import { merge, Joiner, MAT } from "../shared/sculpt.js";
 import { N, S, HALF, stream, ropeAt } from "../shared/world.js";
 import { spray } from "./paint.js";
 import { bakeSkins, forget, skins, LAY } from "./surface.js";
-import { TIERS, Pace, guess } from "./device.js";
+import { TIERS, Pace, guess, begin } from "./device.js";
 import { sorry } from "./early.js";
 import { brinkMap, skyline, sunlit } from "./sky.js";
 import { delve, AIR, airU } from "./deep.js";
@@ -482,7 +482,7 @@ export class Stage {
     this.open = 0; this.beat = 0;
     this.apply();
     // A tablet turned round may tell its new size a little late; a page zoomed, or moved to another screen, changes how fine it is
-    let late; const fit = () => { this.pace.fit(this.t.scale, devicePixelRatio); this.scale = this.pace.scale; this.resize(); }; addEventListener("resize", () => { fit(); clearTimeout(late); late = setTimeout(() => (innerWidth !== this.wide || innerHeight !== this.high) && fit(), 350); });
+    let late; const fit = () => { this.pace.fit(this.range(), devicePixelRatio); this.scale = this.pace.scale; this.resize(); }; addEventListener("resize", () => { fit(); clearTimeout(late); late = setTimeout(() => (innerWidth !== this.wide || innerHeight !== this.high) && fit(), 350); });
   }
   finish() {
     const half = { type: THREE.HalfFloatType };
@@ -584,7 +584,7 @@ export class Stage {
   // The level this device was found to manage. After two days it is worth trying one better: it may only have been busy.
   found() { const l = localStorage["hs.auto"], old = Date.now() - (localStorage["hs.autoAt"] || 0) > 1728e5; return min(this.best, l === undefined ? 2 : +l + (old ? 1 : 0)); }
   apply(keep = false) {
-    const t = (this.t = TIERS[this.level]), gl = this.gl; this.pace = new Pace({ scale: t.scale, dpr: devicePixelRatio, at: keep ? this.scale : t.scale[1], drop: this.auto && this.level > 0, want: this.pace?.want }); this.scale = this.pace.scale;
+    const t = (this.t = TIERS[this.level]), gl = this.gl; this.pace = new Pace({ scale: this.range(), dpr: devicePixelRatio, at: keep ? this.scale : begin(this.level, innerWidth, innerHeight), drop: this.auto && this.level > 0, want: this.pace?.want }); this.scale = this.pace.scale;
     bakeSkins(gl, t.skins);
     this.frame?.dispose(); this.frame = new THREE.WebGLRenderTarget(4, 4, { ...(t.rich ? { type: THREE.HalfFloatType } : { type: THREE.UnsignedInt101111Type, format: THREE.RGBFormat }), depthTexture: new THREE.DepthTexture(4, 4), samples: t.samples });
     this.grade.u.frame.value = this.frame.texture; this.grade.u.depth.value = this.veil.u.depth.value = this.frame.depthTexture;
@@ -593,11 +593,13 @@ export class Stage {
     this.lawns(); this.resize();
   }
   lawns() { const W = this.world?.userData; if (!W) return; W.lite(!this.t.rich); W.lawn.forEach((m, i) => { m.visible = i < 2 ? this.t.blades[i] > 0 : this.t.bits; m.userData.thin?.(this.t.blades[i]); }); }
+  // Least and most sharpness. Left to itself, a very large screen stays at what its size allows.
+  range() { const [lo, hi] = this.t.scale, top = this.auto ? begin(this.level, innerWidth, innerHeight) : hi; return [Math.min(lo, top), top]; }
   // Is this a frame to draw? See Pace: it says when to give up sharpness, or a level of picture.
   steady(dt) {
     const p = this.pace, was = p.scale, say = p.frame(dt, document.hidden); if (say === "scale" || p.scale !== was) (this.scale = p.scale), this.resize();
     if (say === "drop") { this.level--; localStorage["hs.auto"] = this.level; localStorage["hs.autoAt"] = Date.now(); this.apply(true); }
-    return say !== "hold";
+    return say !== "hold" && say !== "skip";
   }
   load(w) {
     if (this.world) (this.scene.remove(this.world), this.world.userData.dispose());

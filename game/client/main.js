@@ -11,6 +11,7 @@ import { DEN, ARM_RANGE, CHARMS, MODES, CLUES, LEAD } from "../shared/room.js";
 import { within, lodge, shelter, rungs, leaning, lifted, grips, pushing, shutting, hung, wardrobe as closet, before, doorway, facing as facingDoor, SWING, HEAVE, ROUND, rolled, span, heaving, handy, bumps, inHollow, beside } from "../shared/things.js";
 import { beneath, vacant } from "../shared/hideouts.js";
 import { peer, Cloths } from "./hideouts.js";
+import { Chase } from "./chase.js";
 import { Statues } from "./statues.js";
 import { Dreams } from "./dreams.js";
 import { Depths } from "./depths.js";
@@ -39,12 +40,13 @@ const depths = new Depths(stage.scene), honey = new Honey(stage.scene), friends 
 
 let link = null, world = null, room = null, myId = null, menuOpen = false, mapOpen = false, chart = null, lessons = null;
 // What I am doing with my paws, and what the referee says I have.
-let carry = null, tucked = false, free = false, low = false, stillT = 0, askT = 0, peek = 0, lid = 1.4, nod = 0, mineNow = { charms: {}, slips: 0, slip: 0, frost: 0, acorns: 0, den: null };
+let carry = null, tucked = false, free = false, low = false, stillT = 0, askT = 0, peek = 0, mineNow = { charms: {}, slips: 0, slip: 0, frost: 0, acorns: 0, den: null };
 let col = null, items = new Map(), steps = [], flights = [], shakes = [], rumours = [], birds = [], pin = null, taken = "";
 const locked = () => tucked && !carry, under = () => tucked && !!carry;
 let body = createBody({ x: 0, y: 0, z: 0 }), prev = { x: 0, y: 0, z: 0, yaw: 0 }, acc = 0, now = 0, sendIn = 0, playT = 0;
-let camYaw = 0, camPitch = 0.22, camDist = 4.3, pivot = new THREE.Vector3(), lastLook = 0, dip = 0, clockEnd = null, lastTick = 0;
-let photoIn = 0, trip = new THREE.Vector3(), quiet = 0, rise = 0, blocked = false, mine = null, lungeT = 0, here = "", hereT = 0;
+let camYaw = 0, camPitch = 0.22, lastLook = 0, clockEnd = null, lastTick = 0;
+const chase = new Chase(); let follow = localStorage["hs.follow"] || "soft", lively = localStorage["hs.lively"] === "1";
+let photoIn = 0, blocked = false, mine = null, lungeT = 0, here = "", hereT = 0;
 const others = new Map(), snaps = [], marks = [];
 const me = () => room?.players.find((p) => p.id === myId), role = () => me()?.role, playing = () => ["hide", "seek", "tag", "stars", "honey"].includes(room?.phase), idle = () => ["lobby", "results"].includes(room?.phase), people = () => room.players.filter((p) => !p.bot).length, crowd = () => room.players.filter((p) => !p.bot || p.npc).length, critters = () => room.players.some((p) => p.bot && !p.npc);
 // The campfires found on this island, the stars in the sky, what I am doing for fun, and how rested I am.
@@ -193,7 +195,7 @@ function setFree(at) { if (tucked) link.send({ type: "untuck" }), (tucked = fals
 function spawnAt(s) {
   watch.reset();
   body = createBody(s); prev = { x: s.x, y: s.y, z: s.z, yaw: body.yaw };
-  emote = 0; low = false; camYaw = s.yaw ?? camYaw; camPitch = 0.2; blocked = false; pivot.set(s.x, s.y + 1.1, s.z); snaps.length = 0; stage.fresh = true;
+  emote = 0; low = false; camYaw = s.yaw ?? camYaw; camPitch = 0.2; blocked = false; chase.reset(s); snaps.length = 0; stage.fresh = true;
 }
 // Making a character takes a tenth of a second here and half a second on an old tablet, most of it the first
 // of its kind. So friends who arrive together appear one after another, and while somebody looks at the title
@@ -656,7 +658,7 @@ function simulate(dt) {
   for (const e of new Set(heard)) {
     if (e === "gasp") toast("Out of breath! You float up for air", 3), sound.play("bubbles");
     else if (e === "dive" || e === "surface") sound.play("splash", null, 0.5);
-    else if (e === "land") (body.impact > 13 && input.rumble(clamp(body.impact / 40, 0, 0.8), 0.2, 130), dip = clamp(body.impact * 0.014, 0, 0.3)), sound.play("land", null, clamp(body.impact / 22, 0.1, 1)), stage.puff(body, Math.round(clamp(body.impact, 3, 16)), { size: 0.26 + body.impact * 0.012 });
+    else if (e === "land") (body.impact > 13 && input.rumble(clamp(body.impact / 40, 0, 0.8), 0.2, 130), chase.dip = clamp(body.impact * 0.014, 0, 0.3)), sound.play("land", null, clamp(body.impact / 22, 0.1, 1)), stage.puff(body, Math.round(clamp(body.impact, 3, 16)), { size: 0.26 + body.impact * 0.012 });
     else if (e === "ashore") { if (carry === "boat" && now > ashoreT) (ashoreT = now + 0.6), act_({ type: "drop" }); }
     else if (e !== "slick") sound.play(e === "roll" ? "slide" : e === "zip" ? "grab" : e === "bump" ? "set" : e);
     if (e === "splash" || e === "dive" || e === "surface") stage.puff({ ...body, y: world.water(body.x, body.z, body.y) }, e === "splash" ? 22 : 9, { color: 0xd8f4ff, up: 3.4, out: 1.7, size: 0.2, fall: 1.1, fade: 0.8 });
@@ -803,45 +805,15 @@ let sea = null;
 function camera(dt, view, look) {
   if (Math.abs(look[0]) + Math.abs(look[1]) > 0.0005) lastLook = now;
   camYaw = wrap(camYaw - look[0]); camPitch = clamp(camPitch + look[1], -0.75, 1.3);
-  const shut = shutIn(); sea = null; if (shut) { [camYaw, camPitch] = peer(stage.cam, shut, view, camYaw, camPitch, dt); blocked = false; camDist = 1.2; return; }
+  const shut = shutIn(); sea = null; if (shut) { [camYaw, camPitch] = peer(stage.cam, shut, view, camYaw, camPitch, dt); blocked = false; chase.close(1.2, stage.cam.fov); return; }
   if (peek > 0.02 && peeking(view)) return;
-  const speed = hypot(body.vx, body.vz), idle = now - lastLook, climbing = body.mode === "climb" && !tucked, gliding = body.mode === "glide";
-  // Leave the mouse alone for a moment and the camera settles in behind you.
-  if (climbing && idle > 0.6) camYaw += wrap(body.yaw - camYaw) * damp(2.4, dt);
-  else if (idle > 1.3 && speed > 2 && !tucked && (input.f > 0.1 || Math.abs(input.r) > 0.5)) { const off = wrap(Math.atan2(body.vx, body.vz) - camYaw); if (Math.abs(off) < 2.3) camYaw += off * damp(1.1 * clamp((idle - 1.3) * 2, 0, 1), dt); }
   // Watch the stars come down, unless you look elsewhere or set off, and then back to the land
-  if (watching && (now > watching || lastLook === now || input.f || input.r)) watching = 0; if (watching) camYaw += wrap(skyYaw - camYaw) * damp(2.6, dt);
-  skyward += ((watching ? 1 : 0) - skyward) * damp(watching ? 2.2 : 3, dt); if (skyward < 0.002) skyward = 0;
-  if (idle > 2 && speed > 2 && !tucked && !body.dive) camPitch += ((climbing ? 0.1 : gliding ? 0.34 : 0.2) - camPitch) * damp(0.6, dt);
-  dip *= Math.exp(-9 * dt);
-  const big = who(me()?.kind ?? 0).size, low = view.h < 1 && !(mine?.move.sneak > 0.5), tx = view.x, ty = view.y + (low || body.dive ? 0.6 : climbing ? 1.1 : 0.45 + 0.65 * big) - dip * 0.5, tz = view.z;
-  if (hypot(pivot.x - tx, pivot.y - ty, pivot.z - tz) > 6) pivot.set(tx, ty, tz), trip.set(0, 0, 0), (camDist = 5);
-  pivot.x += (tx - pivot.x) * damp(20, dt); pivot.z += (tz - pivot.z) * damp(20, dt); pivot.y += (ty - pivot.y) * damp(Math.abs(ty - pivot.y) > 1.2 ? 15 : 7.5, dt);
-  trip.lerp(new THREE.Vector3(tucked ? 0 : body.vx * 0.07, 0, tucked ? 0 : body.vz * 0.07), damp(2.5, dt)); // look slightly ahead
-  const eye = pivot.clone(); if (col.clear(pivot.x, pivot.y, pivot.z, pivot.x + trip.x * 1.4, pivot.y, pivot.z + trip.z * 1.4)) eye.add(trip);
-  // Under a low roof, come in close and stay beneath it.
-  const roof = col.ray(eye.x, eye.y, eye.z, 0, 1, 0, 3), snug = roof && roof.d < 2.1;
-  const airy = world.pocket?.(view.x, view.y + 0.3, view.z), want = (snug ? 2.7 : tucked ? 5 : low ? 3.4 : climbing ? 5 : gliding || body.mode === "row" ? 6 : 3.9) * (0.55 + 0.45 * big) + clamp(speed - 5, 0, 8) * 0.15;
-  lid += ((snug ? Math.asin(clamp((roof.d - 0.26) / want, 0.02, 1)) : 1.4) - lid) * damp(9, dt);
-  const pitch = Math.min(camPitch, Math.max(lid, 0.02)), cp = Math.cos(pitch), d = new THREE.Vector3(-Math.sin(camYaw) * cp, Math.sin(pitch), -Math.cos(camYaw) * cp), side = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw)), up = new THREE.Vector3().crossVectors(d, side);
-  let room_ = want;
-  for (const [a, b] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    const o = eye.clone().addScaledVector(side, a * 0.2).addScaledVector(up, b * 0.2); if ((a || b) && !col.clear(eye.x, eye.y, eye.z, o.x, o.y, o.z)) continue;
-    const h = col.ray(o.x, o.y, o.z, d.x, d.y, d.z, want + 0.3); if (h) room_ = Math.min(room_, Math.max(0.3, h.d - 0.3));
-  }
-  // Too cramped to pull in: hold back and cut away. A wide band and a short memory stop flicker.
-  const least = climbing ? 2.6 : 1.7; if (room_ < least) quiet = now + 0.45;
-  blocked = room_ < least || (blocked && (room_ < least + 0.7 || now < quiet));
-  const goal = blocked ? Math.min(snug ? 3.6 : want, low ? 3.6 : 4.6) : room_; camDist += (goal - camDist) * damp(goal < camDist ? 14 : 3.2, dt);
-  const at = stage.cam.position.copy(eye).addScaledVector(d, camDist), G = (x, z) => Math.max(world.under ? world.under(x, z, eye.y) : world.height(x, z), !body.dive && !airy && (body.mode === "swim" || view.y > world.water(x, z) - 0.5) ? world.water(x, z) : -99);
-  // Rise over any hill in the way, so the ground itself never hides you. Not when underneath one.
-  let lift = 0; if (view.y > world.height(view.x, view.z) - 0.5) for (let k = 2; k <= 8; k++) { const u = k / 8, x = eye.x + (at.x - eye.x) * u, z = eye.z + (at.z - eye.z) * u; lift = Math.max(lift, (G(x, z) + 0.3 - (eye.y + (at.y - eye.y) * u)) / u); }
-  rise += (lift - rise) * damp(lift > rise ? 12 : 3, dt); at.y = Math.max(at.y + rise, G(at.x, at.z) + 0.25);
-  if (body.dive) at.y = Math.min(at.y, Math.max(world.water(view.x, view.z, view.y) - 0.35, G(at.x, at.z) + 0.1)); // the camera goes under with you
-  const lake = world.water(at.x, at.z, at.y); sea = at.y < lake && (body.dive || airy) ? lake : null;
-  nod += ((snug ? clamp((1.2 - roof.d) * 0.7, 0, 0.5) : 0) - nod) * damp(6, dt);
-  stage.cam.lookAt(eye.x, eye.y - nod, eye.z); if (skyward) stage.cam.rotateX(skyward * 0.62);
-  const fov = 56 + clamp(speed - 5.5, 0, 9) * 1.3; if (Math.abs(fov - stage.cam.fov) > 0.05) (stage.cam.fov += (fov - stage.cam.fov) * damp(3, dt)), stage.cam.updateProjectionMatrix();
+  if (watching && (now > watching || lastLook === now || input.f || input.r)) watching = 0;
+  skyward += ((watching ? 1 : 0) - skyward) * damp(1.6, dt); if (skyward < 0.002) skyward = 0;
+  [camYaw, camPitch] = chase.step(dt, view, camYaw, camPitch, { body, col, world, look, tucked, size: who(me()?.kind ?? 0).size, low: view.h < 1 && !(mine?.move.sneak > 0.5), climbing: body.mode === "climb" && !tucked, f: input.f, r: input.r, follow, lively, sky: watching ? skyYaw : null });
+  const cam = stage.cam, { at, eye } = chase; blocked = chase.blocked; sea = chase.sea;
+  cam.position.set(at.x, at.y, at.z); cam.lookAt(eye.x, eye.y - chase.nod.at, eye.z); if (skyward) cam.rotateX(skyward * 0.62);
+  if (Math.abs(chase.fov.at - cam.fov) > 0.02) (cam.fov = chase.fov.at), cam.updateProjectionMatrix();
 }
 // Two ears and an eye. Lean with A and D.
 function peeking(view) {
@@ -851,7 +823,7 @@ function peeking(view) {
   const side = clamp(input.r, -1, 1) * 0.55; if (side && col.clear(eye.x, eye.y, eye.z, eye.x - fz * side * 1.3, eye.y, eye.z + fx * side * 1.3)) (eye.x -= fz * side), (eye.z += fx * side);
   const cam = stage.cam, k = Math.cos(camPitch); cam.position.lerp(eye, peek > 0.92 ? 1 : 0.35); cam.lookAt(cam.position.x + fx * k, cam.position.y - Math.sin(camPitch), cam.position.z + fz * k);
   if (Math.abs(cam.fov - 52) > 0.1) (cam.fov += (52 - cam.fov) * 0.2), cam.updateProjectionMatrix();
-  blocked = false; camDist = 1.2; return true;
+  blocked = false; chase.close(1.2, stage.cam.fov); return true;
 }
 // What you would turn your head towards: other people first, then something glowing.
 function curious(s) {
@@ -866,7 +838,7 @@ function lights(dt, s) {
   const den = mineNow.den, d = den ? hypot(den.x - s.x, den.y - s.y, den.z - s.z) : 0; denWall.visible = !!den && d > 6; if (den) { denWall.position.set(den.x, den.y - 1, den.z); denWall.scale.set(DEN, 1, DEN); denWall.material.uniforms.a.value = 0.8 * clamp((d - 6) / 5, 0, 1); if (d > DEN - 2.5 && now > (lights.said || 0)) (lights.said = now + 12), toast("Careful. Any further and the birds will give you away.", 2.5); }
   const to = lessons?.target || pin || (idle() && people() > 1 && home && hypot(home.x - s.x, home.z - s.z) > 25 ? home : null); beam.visible = !!to; if (to) { const r = hypot(to.x - s.x, to.z - s.z); beam.position.set(to.x, to.y ?? world.height(to.x, to.z), to.z); const w = clamp(r * 0.008, 0.25, 3); beam.scale.set(w, 1, w); beam.material.uniforms.a.value = clamp((r - 2) / 10, 0.1, 0.75); if (pin && !lessons && r < 5) pin = null; }
 }
-let last = performance.now(), mySteps = 0;
+let last = performance.now(), mySteps = 0, beatN = 0; const beats = [];
 // One bad moment must not stop the game. An error is written down and the next picture is tried as usual.
 let bad = 0, sick = 0; const trouble = [];
 function wrong(what) { const text = String(what?.stack || what).slice(0, 500), l = trouble.at(-1); if (l?.text === text) return void l.n++; trouble.push({ text, n: 1, t: Math.round(now), mode: body.mode, phase: room?.phase }); if (trouble.length > 12) trouble.shift(); console.error(what); try { localStorage["hs.trouble"] = JSON.stringify(trouble); } catch {} }
@@ -881,7 +853,7 @@ setInterval(() => {
 function turn(t) {
   const real = (t - last) / 1000, dt = clamp(real, 0.0001, 0.1); last = t; now += Math.max(0, Math.min(real, 5));
   if (!world || !stage.w || !chart) return;
-  const look = input.poll(dt, !link || menuOpen || mapOpen);
+  beats[beatN++ % 600] = real; const look = input.poll(dt, !link || menuOpen || mapOpen);
   if (mapOpen && input.stick) { const { lx, ly, ry } = input.stick; if (lx || ly || ry) chartTo(lx * dt * 0.6, ly * dt * 0.6, Math.exp(ry * dt * 1.4)); }
   if (link && room && mine && !busy) {
     if (menuOpen && tab === "game" && room.phase === "results") replay.draw(dt, chart, room.settings.mode === "tag");
@@ -980,13 +952,16 @@ function clear() {
 for (const k of ["host", "solo", "learn", "daily"]) $(k).onclick = () => enter(k);
 $("title").querySelector("form").onsubmit = (e) => (e.preventDefault(), enter("join"));
 $("prev").onclick = () => pick(stats().kind - 1); $("next").onclick = () => pick(stats().kind + 1);
+// How evenly the last ten seconds or so were drawn, in milliseconds between pictures
+function beat() { const l = beats.filter(Boolean).sort((a, b) => a - b), q = (k) => Math.round((l[Math.floor((l.length - 1) * k)] || 0) * 1e4) / 10; return { half: q(0.5), most: q(0.95), worst: q(1), late: l.filter((v) => v > 1.5 * q(0.5) / 1000).length, of: l.length }; }
 // What went wrong, if anything did, to paste into a message. No names, and nothing is sent by itself.
 $("report").onclick = async () => {
   let old = "[]"; try { old = localStorage["hs.trouble"] || "[]"; } catch {}
-  const text = JSON.stringify({ trouble: JSON.parse(old), now: { minutes: +(now / 60).toFixed(1), seed: world?.seed, phase: room?.phase, mode: body.mode, busy, tucked, low, carry, lost: !!stage.lost, level: stage.level, scale: +stage.scale.toFixed(2), input: input.kind, held: [...input.down], thumb: !!input.thumb }, browser: navigator.userAgent }, null, 1);
+  const text = JSON.stringify({ trouble: JSON.parse(old), now: { minutes: +(now / 60).toFixed(1), seed: world?.seed, phase: room?.phase, mode: body.mode, busy, tucked, low, carry, lost: !!stage.lost, level: stage.level, scale: +stage.scale.toFixed(2), size: [innerWidth, innerHeight, devicePixelRatio], beat: beat(), camera: [follow, lively], input: input.kind, held: [...input.down], thumb: !!input.thumb }, browser: navigator.userAgent }, null, 1);
   try { await navigator.clipboard.writeText(text); $("report").textContent = "Copied. Paste it into a message"; } catch { $("report").textContent = "This browser would not copy it"; }
 };
-$("resume").onclick = $("backtop").onclick = closeMenu; $("menu").onclick = (e) => e.target === $("menu") && closeMenu(); $("quit").onclick = () => leave(); $("unstick").onclick = () => {
+$("resume").onclick = $("backtop").onclick = closeMenu; $("menu").onclick = (e) => { if (e.target === $("menu")) closeMenu(); }; // must not answer false, which would undo every tick in the menu
+ $("quit").onclick = () => leave(); $("unstick").onclick = () => {
   closeMenu(); const again = now - freed < 60, at = !again && outside(world, { col, water: world.water, ropes: world.ropes, updrafts: world.updrafts, limit: world.limit, ring: room.phase === "tag" ? room.ring : null }, body, watch.trail);
   if (at) return setFree(at), void toast("You are on open ground close by. Still stuck? Press it again to go to a campfire.", 6);
   link.send({ type: "unstick" });
@@ -1026,6 +1001,8 @@ input.ontry = (k) => { if (!menuOpen || tab !== "how" || input.catching) return;
 input.onkeys = () => { hudKey = charmKey = ""; lessons?.words(); };
 $("tocontrols").onclick = () => openMenu("how"); $("recheck").onclick = checkRoom;
 $("closemap").onclick = closeMap; $("mapmenu").onclick = () => { closeMap(); openMenu(); }; $("devices").querySelectorAll("button").forEach((b) => (b.onclick = () => ((shownFor = b.dataset.kind), drawControls())));
+$("follow").value = follow; $("follow").onchange = () => (localStorage["hs.follow"] = follow = $("follow").value);
+$("lively").checked = lively; $("lively").onchange = () => { lively = $("lively").checked; localStorage["hs.lively"] = lively ? "1" : "0"; };
 $("rumble").checked = input.shake; $("rumble").onchange = () => { input.shake = $("rumble").checked; localStorage["hs.rumble"] = input.shake ? "1" : "0"; input.rumble(0.6); };
 // Escape lets go of the mouse without telling the page, so a mouse let go of while the page is in
 // front means Escape. If the page is not in front, or the browser took the mouse back by itself just
@@ -1037,4 +1014,4 @@ wardrobe();
 // A link can name an island, but only for the first visit: refresh, and a new one grows
 loadWorld(params.has("daily") ? today() : params.get("seed")?.slice(0, 24) || newSeed(Math.random, !visited().length || aged(navigator.userAgent) ? "isle" : undefined)).then(() => { $("title").hidden = false; if (params.has("seed")) $("title").querySelector(".sub").textContent = params.has("v") && +params.get("v") !== VERSION ? "This link is from an older version of the game, so the island has changed since." : `Somebody wants to show you ${world.seed}. Go and get lost in it.`; if (params.has("seed") || params.has("daily")) history.replaceState(null, "", location.pathname + (params.has("room") ? `?room=${params.get("room")}` : "")); if (carry_?.do === "join" && carry_.code) ($("code").value = carry_.code), enter("join"); else if (["host", "solo"].includes(carry_?.do)) { const { do: kind, spot } = carry_; enter(kind).then(() => { if (!spot || !link) return; if (kind === "solo") spawnAt(spot); toast(kind === "solo" ? "The game had stopped, so it started again by itself where you were." : "The game had stopped, so it started again by itself, with the same room code.", 5); }); } }).catch((e) => { sorry("The world would not grow", "Something went wrong while making it. Load the page again for another one."); throw e; });
 requestAnimationFrame(frame);
-window.game = { get mine() { return mine; }, get honey() { return honey; }, get body() { return body; }, get world() { return world; }, get room() { return room; }, get link() { return link; }, get others() { return others; }, get snaps() { return snaps; }, get now() { return mineNow; }, get tucked() { return tucked; }, get carry() { return carry; }, get items() { return items; }, get friends() { return friends; }, get helping() { return helping; }, get col() { return col; }, get lessons() { return lessons; }, get rumours() { return rumours; }, get wisp() { return wisp; }, get busy() { return busy; }, get sky() { return sky; }, get fires() { return fires; }, get low() { return low; }, get area() { return near_; }, get emote() { return emote; }, get home() { return home; }, input, stage, look: (y, p) => ((camYaw = y), (camPitch = p), (lastLook = now)), warp: (s) => spawnAt(s), get cam() { return { camYaw, camDist, camPitch, blocked }; } };
+window.game = { get mine() { return mine; }, get honey() { return honey; }, get body() { return body; }, get world() { return world; }, get room() { return room; }, get link() { return link; }, get others() { return others; }, get snaps() { return snaps; }, get now() { return mineNow; }, get tucked() { return tucked; }, get carry() { return carry; }, get items() { return items; }, get friends() { return friends; }, get helping() { return helping; }, get col() { return col; }, get lessons() { return lessons; }, get rumours() { return rumours; }, get wisp() { return wisp; }, get busy() { return busy; }, get sky() { return sky; }, get fires() { return fires; }, get low() { return low; }, get area() { return near_; }, get emote() { return emote; }, get home() { return home; }, input, stage, look: (y, p) => ((camYaw = y), (camPitch = p), (lastLook = now)), warp: (s) => spawnAt(s), get cam() { return { camYaw, camDist: chase.dist.at, camPitch, blocked }; } };

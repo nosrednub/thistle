@@ -161,7 +161,8 @@ export class Input {
     const d = (k) => this.down.has(k);
     x += (d("right") ? 1 : 0) - (d("left") ? 1 : 0); y += (d("up") ? 1 : 0) - (d("down") ? 1 : 0);
     const l = Math.max(1, Math.hypot(x, y)); this.r = x / l; this.f = y / l;
-    const look = [this.mx, this.my]; this.mx = this.my = 0;
+    // A finger is reported in small jerks, less often than some screens are drawn. Spread each one over a few pictures.
+    const k = this.kind === "touch" ? 1 - Math.exp(-38 * dt) : 1, look = [this.mx * k, this.my * k]; this.mx -= look[0]; this.my -= look[1]; if (Math.abs(this.mx) + Math.abs(this.my) < 1e-4) this.mx = this.my = 0;
     return look;
   }
   is(k) { return this.down.has(k) || (!this.menus && [...this.padDown].some((i) => this.pad[i] === k)); }
